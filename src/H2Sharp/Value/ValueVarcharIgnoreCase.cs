@@ -9,6 +9,7 @@
 using System;
 using System.Globalization;
 using System.Text;
+using System.Threading;
 using H2Sharp.Data;
 using H2Sharp.Engine;
 using H2Sharp.Util;
@@ -31,6 +32,8 @@ public sealed class ValueVarcharIgnoreCase : ValueStringBase
     /// whole string, and a value that probes a hash map more than once should not repeat it.
     /// </summary>
     private int hash;
+
+    private bool hashComputed;
 
     private ValueVarcharIgnoreCase(string value)
         : base(value)
@@ -55,7 +58,11 @@ public sealed class ValueVarcharIgnoreCase : ValueStringBase
     /// </remarks>
     public override bool Equals(object? other)
         => other is ValueVarcharIgnoreCase v
-            && string.Equals(value, v.value, StringComparison.OrdinalIgnoreCase);
+            && (ReferenceEquals(value, v.value)
+                || ((!Volatile.Read(ref hashComputed)
+                    || !Volatile.Read(ref v.hashComputed)
+                    || Volatile.Read(ref hash) == Volatile.Read(ref v.hash))
+                    && string.Equals(value, v.value, StringComparison.OrdinalIgnoreCase)));
 
     /// <inheritdoc/>
     /// <remarks>
@@ -69,8 +76,7 @@ public sealed class ValueVarcharIgnoreCase : ValueStringBase
     /// </remarks>
     public override int GetHashCode()
     {
-        int h = hash;
-        if (h == 0)
+        if (!Volatile.Read(ref hashComputed))
         {
             unchecked
             {
@@ -81,12 +87,15 @@ public sealed class ValueVarcharIgnoreCase : ValueStringBase
                     stringHash = (31 * stringHash) + c;
                 }
 
-                h = classHash ^ stringHash;
-                hash = h;
+                int computed = classHash ^ stringHash;
+                // Publish the value before the flag. A racing reader either computes the same
+                // deterministic hash itself or acquires the completed value through the flag.
+                Volatile.Write(ref hash, computed);
+                Volatile.Write(ref hashComputed, true);
             }
         }
 
-        return h;
+        return Volatile.Read(ref hash);
     }
 
     /// <inheritdoc/>

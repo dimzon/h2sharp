@@ -16247,3 +16247,33 @@ Targeted: named behavior 37/37, allocation 4/4, существующие named/A
 порядка имён и повторное выполнение того же batch с новыми values. Targeted batch
 suites: 19/19. Полный Release-прогон `Category!=BlockedByPort`: 9026 passed,
 33 skipped, 0 failed; финальная сборка без предупреждений.
+
+### Perf: immutable VARCHAR hash и equality precheck (24 ноября 2026)
+
+D-054 (указание пользователя): `ValueVarchar` вычисляет хеш в конструкторе, если
+объект всё равно попадает в value cache (`ObjectCache` включён и длина не выше
+порога). Длинные и uncached strings сохраняют on-demand hash. `Equals` сначала
+проверяет reference identity, затем готовый хеш и только при совпадении сравнивает
+строки ordinal.
+
+`ValueVarcharIgnoreCase` уже имел lazy memoized hash. Публикация сделана thread-safe:
+`Volatile.Write(hash)` выполняется до `Volatile.Write(hashComputed)`, читатели
+используют acquire-чтения. Отдельный флаг корректно обрабатывает нулевой хеш.
+`Equals` использует хеш только как отрицательный shortcut, поэтому коллизии не
+меняют результат.
+
+`StringHashBench`:
+
+| Сценарий | Было | Стало |
+|---|---:|---:|
+| Повторный hash `VARCHAR(16)` | 9,225 ns | 386 ns |
+| Повторный hash `VARCHAR(1024)` | 681,708 ns | 357 ns |
+| Equality разных `VARCHAR(1024)` | 44,884 ns | 746 ns |
+| Equality разных `VARCHAR_IGNORECASE(1024)` | 76,460 ns | 748 ns |
+| Factory `VARCHAR(16)` | 34,36 µs | 28,38 µs |
+
+Цена — один `int` field и измеренные +8 B managed-аллокаций на `ValueVarchar`.
+`ValueStringHashTests` проверяют distinct equal values, коллизии `Aa/BB` и `0O/10`,
+длинные строки и concurrent lazy hash. Targeted value/hash suites: 38/38.
+Полный Release-прогон `Category!=BlockedByPort`: 9032 passed, 33 skipped,
+0 failed; финальная сборка без предупреждений.

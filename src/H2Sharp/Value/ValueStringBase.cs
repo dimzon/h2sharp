@@ -70,11 +70,10 @@ public abstract class ValueStringBase : Value
     /// reproducible value on either side, and it is deliberately not pinned by the differential
     /// test. Equality, which is what a hash has to agree with, is compared.
     /// <para>
-    /// It is deliberately not remembered, which was measured rather than assumed: caching it in
-    /// the value looks like what Java does, because a Java <c>String</c> does cache its own hash,
-    /// but it cannot help here. The value cache hashes the value it was just handed, which has
-    /// never computed one, so the field would be zero on every call and the answer would cost
-    /// four bytes per value to save nothing.
+    /// The base does not memoize because subclasses do not share one hash algorithm. The sealed
+    /// immutable <see cref="ValueVarchar"/> precomputes the hash in its constructor exactly when
+    /// the value cache is going to hash the object; <see cref="ValueVarcharIgnoreCase"/> keeps its
+    /// lazy memoized case-folded hash. Long or uncached VARCHAR values retain on-demand hashing.
     /// </para>
     /// </remarks>
     public override int GetHashCode()

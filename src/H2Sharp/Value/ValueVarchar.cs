@@ -25,10 +25,31 @@ public sealed class ValueVarchar : ValueStringBase
     /// </summary>
     public static readonly ValueVarchar Empty = new("");
 
+    private readonly int hash;
+
     private ValueVarchar(string value)
         : base(value)
     {
+        // ValueVarchar is immutable. Precompute the hash exactly for the objects that Value.Cache
+        // is going to hash anyway; long strings and a disabled object cache keep the old on-demand
+        // path so construction does not gain work it did not have before.
+        if (HasEagerHash)
+        {
+            unchecked
+            {
+                int stringHash = 0;
+                foreach (char c in value)
+                {
+                    stringHash = (31 * stringHash) + c;
+                }
+
+                hash = GetType().GetHashCode() ^ stringHash;
+            }
+        }
     }
+
+    private bool HasEagerHash
+        => SysProperties.ObjectCache && value.Length <= SysProperties.ObjectCacheMaxPerElementSize;
 
     /// <inheritdoc/>
     public override StringBuilder GetSql(StringBuilder builder, int sqlFlags)
@@ -36,6 +57,49 @@ public sealed class ValueVarchar : ValueStringBase
 
     /// <inheritdoc/>
     public override int GetValueType() => Value.Varchar;
+
+    /// <inheritdoc/>
+    public override int GetHashCode()
+    {
+        if (HasEagerHash)
+        {
+            return hash;
+        }
+
+        unchecked
+        {
+            int stringHash = 0;
+            foreach (char c in value)
+            {
+                stringHash = (31 * stringHash) + c;
+            }
+
+            return GetType().GetHashCode() ^ stringHash;
+        }
+    }
+
+    /// <inheritdoc/>
+    public override bool Equals(object? other)
+    {
+        if (other is not ValueVarchar v)
+        {
+            return false;
+        }
+
+        if (ReferenceEquals(value, v.value))
+        {
+            return true;
+        }
+
+        // A hash mismatch proves inequality. Only use the shortcut when both immutable values
+        // already carry the eagerly computed hash; otherwise keep the ordinary string compare.
+        if (HasEagerHash && v.HasEagerHash && hash != v.hash)
+        {
+            return false;
+        }
+
+        return base.Equals(other);
+    }
 
     /// <summary>
     /// Get or create a VARCHAR value for the given string.

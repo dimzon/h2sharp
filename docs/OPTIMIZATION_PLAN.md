@@ -142,12 +142,17 @@ A3 перепроверен построчно по текущему коду и
 | SP23 | A3 §1.1 `CharSliceReader` | новый тип вне `org.h2`; эталон делает тот же `Substring` (`Value.java:795-801`) |
 | SP24 | A2 §2.2 кэш текста в `LobDataInMemory` | новая структура поверх эталона: в `LobDataInMemory.java` только `byte[] small`; строка удерживается вместе с байтами |
 | SP25 | Named-parameter rewrite plan | internal single-entry cache чистого D-025 rewrite; виза пользователя получена 2026-11-24, D-053 |
+| SP26 | Eager hash immutable `VARCHAR` | вычисление в конструкторе и hash precheck в `Equals`; виза пользователя получена 2026-11-24, D-054 |
 
 > **Статус на 2026-11-05.** SP23 закрыт (D-043: `CharSliceReader`, окно без копии);
 > SP22 и SP24 остаются с визой.
 
 > **SP25 (2026-11-24).** Реализован после визы пользователя (D-053). Plan hit не
 > аллоцирует; 100 named parameters: 176,7 → 5,05 µs, 378,3 → 3,98 КБ/op.
+
+> **SP26 (2026-11-24).** Реализован после указания пользователя (D-054). Eager hash
+> применяется только к cache-eligible immutable `VARCHAR`; длинные строки сохраняют
+> on-demand hash. `VARCHAR_IGNORECASE` использует thread-safe lazy hash precheck.
 
 ### Отклонено/не предлагать (обоснование — в аудитах)
 

@@ -882,3 +882,31 @@ rewrite не меняет SQL/parser/Prepared semantics.
 `H2NamedParameterAllocationTests`.
 Аллокации: plan hit — 0 B; end-to-end 100 named parameters — 378,3 → 3,98 КБ/op.
 Проверено: полный Release-прогон `Category!=BlockedByPort`.
+
+### D-054. Eager hash immutable `VARCHAR` и hash precheck в `Equals`
+
+Указание пользователя (2026-11-24): вычислять хеш в конструкторе у immutable
+объектов и использовать готовый хеш для ускорения `Equals`.
+
+`ValueVarchar` — sealed immutable value. Для объектов, которые всё равно попадают
+в value cache (`ObjectCache` включён и длина не выше `ObjectCacheMaxPerElementSize`),
+хеш вычисляется один раз в конструкторе. Длинные и uncached strings сохраняют
+on-demand путь, чтобы construction не получил лишнюю работу. `Equals` сначала
+проверяет reference identity, затем готовый хеш, и только при совпадении выполняет
+ordinal string comparison.
+
+`ValueVarcharIgnoreCase` уже имел lazy memoized hash. Он сохранён, но публикация
+хеша сделана thread-safe через `Volatile.Write(hash)` перед
+`Volatile.Write(hashComputed)` и acquire-чтениями. Нулевой хеш теперь корректно
+считается вычисленным. `Equals` использует готовый хеш только как отрицательный
+shortcut; коллизии всё равно проверяются строкой.
+
+Стоимость: `ValueVarchar` получает один `int` field, измеренные managed-аллокации
+factory выросли на 8 B/object. Выигрыш: повторный hash длины 1024 — 681,7 → 0,357 µs;
+equality разных строк длины 1024 — 44,9 → 0,746 µs. Hash/equality semantics не
+меняются.
+
+Статус: реализовано в `ValueVarchar`/`ValueVarcharIgnoreCase`.
+Регрессия: `ValueStringHashTests` (равенство, коллизии `Aa/BB` и `0O/10`, длинные
+строки, concurrent lazy hash).
+Проверено: `StringHashBench` и полный Release-прогон `Category!=BlockedByPort`.
