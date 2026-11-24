@@ -9,7 +9,7 @@ ADO.NET-фасад и тестовые fakes провайдера должны �
 проверяет SQLSTATE, код, bucket, SQL и inner exception.
 
 * Проверено: H2Sharp.Data.Tests 820/820, остальные гейты движка без изменений.
-* EF-провайдер: зелёный гейт 11055/11107 на `net9.0`/`net10.0`; локальный пакет пересобран.
+* EF-провайдер: зелёный гейт 11060/11107 на `net9.0`/`net10.0`; локальный пакет пересобран.
 
 ### Quoted keyword — это имя, а не ключевое слово (2026-11-24)
 
@@ -29,7 +29,7 @@ quoted имя, а порт сравнивал `AsIdentifier` без провер
   остаются красными по замыслу), Data 819/819, MvStore 300/300, Engine 9/9,
   Specs 983/983 (+25 skipped), Native 97/97 (+8 skipped).
 * EF-провайдер: `ValueConvertersEndToEndH2Test.Can_insert_and_read_back_with_value_converted_array`
-  открылся; зелёный гейт 11055/11107 на `net9.0`/`net10.0` после возвращения 29
+  открылся; зелёный гейт 11060/11107 на `net9.0`/`net10.0` после возвращения 29
   спецификационных наборов. Локальный пакет движка пересобран с этим исправлением.
 * Новых записей в `docs/APPROVED_DEVIATIONS.md` нет: это восстановленная семантика эталона.
 
@@ -16373,3 +16373,27 @@ handlers и временные DTO adapters.
 median 2,971 → 2,575 µs (−13%), mean 5,415 → 4,850 µs (−10%); managed-аллокации
 практически равны. Это modest win; основной результат — эталонная структура и
 edge-case parity.
+
+### Parser: CREATE/DROP/ALTER и EXPLAIN по эталонному dispatch (24 ноября 2026)
+
+`ParseCreateDispatch`, `ParseDropDispatch`, `ParseAlterDispatch` теперь следуют
+порядку H2 2.5. Optional `OR REPLACE`/`FORCE` учитываются lookahead-ом до выбора
+family, поэтому `CREATE OR REPLACE ALIAS` больше не может попасть в VIEW. Непортые
+ALIAS/AGGREGATE/TRIGGER/LINKED/USER/ROLE семейства отказывают явным `TODOException`
+с именем недостающего handler, а не уходят в generic DTO fallback.
+
+CREATE/DROP INDEX остаются явными temporary adapters к DTO reader; UPDATE/DELETE и
+ALTER TABLE используют существующие direct/DTO handlers. Sessionless `Parser.Parse`
+API не удалён. Generic fallback удалён из live `ParsePrepared`.
+
+`PrepareExplain` теперь принимает только SELECT/TABLE/VALUES/WITH/`(` и
+DELETE/UPDATE/INSERT/MERGE. DDL и неизвестные слова дают syntax error. Добавлен
+non-consuming `IsToken`, который в detailed pass добавляет expected keyword, как
+`ParserBase.isToken`; invalid first-character matrix совпадает с JVM по кодам ошибок.
+
+`DROP ALL OBJECTS DELETE FILES` явно отказан `TODOException`: физическое удаление
+файлов в `DropDatabase` не портировано, поэтому слова не потребляются молча.
+
+Registry gates: 107/107; provider registry gates: 34/34; parser/prepare gates:
+280/280. Новые dispatch/EXPLAIN тесты: 12/12. Полный Oracle solution прогон
+выполняется.
