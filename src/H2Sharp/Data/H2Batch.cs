@@ -10,6 +10,7 @@ using System;
 using System.Collections.Generic;
 using System.Data;
 using System.Data.Common;
+using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -88,7 +89,7 @@ public sealed class H2Batch : DbBatch
     {
         H2Connection? owner = connection ?? throw new InvalidOperationException("The batch has no connection");
         long total = 0;
-        foreach ((string? text, List<H2BatchCommand> group) in GroupByText())
+        foreach ((string? text, List<H2BatchCommand> group) in GroupByLayout())
         {
             if (group.Count == 1)
             {
@@ -147,24 +148,46 @@ public sealed class H2Batch : DbBatch
     protected override Task<DbDataReader> ExecuteDbDataReaderAsync(CommandBehavior behavior, CancellationToken cancellationToken)
         => Task.FromResult(ExecuteDbDataReader(behavior));
 
-    private IEnumerable<(string? Text, List<H2BatchCommand> Group)> GroupByText()
+    private IEnumerable<(string? Text, List<H2BatchCommand> Group)> GroupByLayout()
     {
-        Dictionary<string, List<H2BatchCommand>> byText = new(StringComparer.Ordinal);
+        Dictionary<(string Text, string Layout), List<H2BatchCommand>> byLayout = new();
         foreach (H2BatchCommand command in commands)
         {
-            if (!byText.TryGetValue(command.CommandText, out List<H2BatchCommand>? group))
+            (string text, string layout) key = (command.CommandText, ParameterLayout(command));
+            if (!byLayout.TryGetValue(key, out List<H2BatchCommand>? group))
             {
                 group = [];
-                byText.Add(command.CommandText, group);
+                byLayout.Add(key, group);
             }
 
             group.Add(command);
         }
 
-        foreach ((string text, List<H2BatchCommand> group) in byText)
+        foreach (KeyValuePair<(string Text, string Layout), List<H2BatchCommand>> entry in byLayout)
         {
-            yield return (text, group);
+            yield return (entry.Key.Text, entry.Value);
         }
+    }
+
+    /// <summary>
+    /// Encodes the normalized parameter-name order used by D-025. Length prefixes keep the key
+    /// unambiguous for empty names, duplicate names and names containing separators.
+    /// </summary>
+    private static string ParameterLayout(H2BatchCommand command)
+    {
+        StringBuilder layout = new();
+        for (int i = 0; i < command.Parameters.Count; i++)
+        {
+            ReadOnlySpan<char> name = ((H2Parameter)command.Parameters[i]).ParameterName.AsSpan();
+            if (!name.IsEmpty && name[0] == '$')
+            {
+                name = name[1..];
+            }
+
+            _ = layout.Append(name.Length).Append(':').Append(name).Append(';');
+        }
+
+        return layout.ToString();
     }
 
     private static long RunSingle(H2Connection owner, string text, H2BatchCommand batchCommand)
