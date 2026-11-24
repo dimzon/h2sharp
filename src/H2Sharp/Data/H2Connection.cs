@@ -430,16 +430,23 @@ public sealed class H2Connection : DbConnection, IH2Test, IH2Extensions, IH2RawE
 
         if (enlistedSession is not null)
         {
-            // The ambient transaction still holds the session the close detached: the
-            // open takes it back, as any ADO.NET provider does. The enlistment's
-            // completion keeps its commit-or-rollback either way.
-            session = enlistedSession;
-            openedDataFormat = dataFormat with
+            // The session of an earlier enlistment is still open. It returns to this
+            // connection only inside the same transaction: a connection that was closed and
+            // reopened in a different scope serves that scope with a session of its own,
+            // while the earlier session stays with its enlistment and completes there.
+            if (ReferenceEquals(Transaction.Current, enlistedTransaction))
             {
-                SessionTimeZone = session.CurrentTimeZone(),
-            };
-            OnStateChange(new StateChangeEventArgs(ConnectionState.Closed, ConnectionState.Open));
-            return;
+                session = enlistedSession;
+                openedDataFormat = dataFormat with
+                {
+                    SessionTimeZone = session.CurrentTimeZone(),
+                };
+                OnStateChange(new StateChangeEventArgs(ConnectionState.Closed, ConnectionState.Open));
+                return;
+            }
+
+            enlistedSession = null;
+            enlistedTransaction = null;
         }
 
         if (connectionString.Length == 0)
@@ -702,7 +709,8 @@ public sealed class H2Connection : DbConnection, IH2Test, IH2Extensions, IH2RawE
         if (enlistedTransaction is not null)
         {
             // The ambient transaction owns the session now. Closing the connection detaches it,
-            // but the completion notification still has to commit or roll it back.
+            // but the completion notification still has to commit or roll it back. The fields
+            // stay: reopening the connection in the same transaction takes the session back.
             enlistedSession = current;
             session = null;
             openedDataFormat = null;
@@ -1059,7 +1067,7 @@ public sealed class H2Connection : DbConnection, IH2Test, IH2Extensions, IH2RawE
             throw new InvalidOperationException("The connection already has a transaction");
         }
 
-        if (enlistedTransaction is not null)
+        if (enlistedTransaction is not null && ReferenceEquals(session, enlistedSession))
         {
             throw new InvalidOperationException("The connection is enlisted in an ambient transaction");
         }
@@ -1119,7 +1127,16 @@ public sealed class H2Connection : DbConnection, IH2Test, IH2Extensions, IH2RawE
                 return;
             }
 
-            throw new InvalidOperationException("The connection is already enlisted in another transaction");
+            if (session is not null && ReferenceEquals(session, enlistedSession))
+            {
+                throw new InvalidOperationException("The connection is already enlisted in another transaction");
+            }
+
+            // The earlier session belongs to its own enlistment and completes there. This
+            // connection was closed and reopened, or is serving a new scope, so the earlier
+            // fields no longer describe its current session.
+            enlistedSession = null;
+            enlistedTransaction = null;
         }
 
         if (currentTransaction is not null)
@@ -1134,7 +1151,7 @@ public sealed class H2Connection : DbConnection, IH2Test, IH2Extensions, IH2RawE
         enlistedTransaction = transaction;
         try
         {
-            _ = transaction.EnlistVolatile(new H2Enlistment(this), EnlistmentOptions.None);
+            _ = transaction.EnlistVolatile(new H2Enlistment(this, current), EnlistmentOptions.None);
         }
         catch
         {
@@ -1146,36 +1163,35 @@ public sealed class H2Connection : DbConnection, IH2Test, IH2Extensions, IH2RawE
     }
 
     /// <summary>
-    /// Completes the ambient transaction this connection was enlisted in.
+    /// Completes the ambient transaction this session was enlisted in.
     /// </summary>
+    /// <param name="session">the session the enlistment owns</param>
     /// <param name="commit">true to commit, false to roll back</param>
-    internal void CompleteEnlisted(bool commit)
+    internal void CompleteEnlisted(SessionLocal session, bool commit)
     {
-        SessionLocal? current = enlistedSession;
-        enlistedSession = null;
-        enlistedTransaction = null;
-        if (current is null)
+        bool attached = ReferenceEquals(session, this.session);
+        if (ReferenceEquals(enlistedSession, session))
         {
-            return;
+            enlistedSession = null;
+            enlistedTransaction = null;
         }
 
-        bool attached = ReferenceEquals(current, session);
         try
         {
             if (commit)
             {
-                current.Commit(false);
+                session.Commit(false);
             }
             else
             {
-                current.Rollback();
+                session.Rollback();
             }
         }
         finally
         {
             if (!attached)
             {
-                current.Close();
+                session.Close();
             }
         }
     }

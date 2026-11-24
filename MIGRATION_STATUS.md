@@ -1,5 +1,44 @@
 # MIGRATION STATUS — рабочая памятка
 
+### Ambient-транзакции: сессия принадлежит enlistment'у (2026-11-24)
+
+Закрыт последний кластер EF-провайдера вокруг `System.Transactions`. Раньше
+`H2Connection` хранил одну пару `enlistedTransaction`/`enlistedSession`, а `Close()`
+оставлял её до завершения транзакции. Поэтому соединение, закрытое в корневой
+области и открытое в `RequiresNew`, не могло зачислиться в новую транзакцию:
+`EnlistTransaction` отвечал «already enlisted», EF видел перепутанный стек
+ambient-транзакций и падал на «root completed before nested».
+
+Теперь сессией владеет `H2Enlistment`: он получает `SessionLocal` при зачислении
+и завершает именно её. `H2Connection.Close()` отвязывает сессию от соединения, но
+не отменяет зачисление. `Open()` возвращает ту же сессию только если
+`Transaction.Current` — та же транзакция; иначе заводит новую сессию для текущей
+области. `EnlistTransaction` принимает новую транзакцию, когда прежняя сессия уже
+отвязана (соединение было закрыто), и по-прежнему отказывает, пока сессия открыта
+и зачислена. `CompleteEnlisted` коммитит/откатывает сессию и закрывает её, если
+она уже не привязана к соединению.
+
+* `H2TransactionScopeTests` +2: явное зачисление + `Close`/`Open` + локальная
+  транзакция; корневая область, закрытое соединение и `RequiresNew`, затем обе
+  строки видны после коммита.
+* Снят `BlockedByPort` с трёх `TransactionH2Test`: `nested`,
+  `independent commits`, `begin after enlisted close`.
+* Проверено: H2Sharp.Data.Tests 819/819 (`net10.0`), H2Sharp.Tests 6786/6786,
+  MvStore 300/300, Engine 9/9, Specs 983/983 (+25 skipped), Native 97/97 (+8 skipped),
+  EF `TransactionH2Test` 111/111 на `net9.0`/`net10.0` против локально собранного
+  `H2Sharp 0.1.44-alpha.2`. Новых записей в `docs/APPROVED_DEVIATIONS.md` нет: это
+  ADO.NET-поведение, а не отклонение от эталона.
+
+### GetDouble над NUMERIC с масштабом больше 28 (2026-11-24)
+
+`H2DataReader.GetDouble` и `GetFloat` для `NUMERIC`/`DECFLOAT` шли через
+`H2ValueMapper.ToDecimal`, и значение с масштабом 53 (частное `EXTRACT`/деления)
+падало `OverflowException` ещё до преобразования в double. Теперь
+плавающие геттеры читают `BigDecimal` напрямую (`Value.GetDouble`/`GetFloat`);
+`GetDecimal` и целые геттеры остаются точными и по-прежнему отказывают, если
+значение не помещается. Тест `AdoMappingEdgeTests.ADoubleIsReadFromANumericWhoseScaleExceedsDecimal`
+держит широкий NUMERIC, `GetDouble` и отказ `GetDecimal`.
+
 ### Генерация команд H2CommandBuilder и Update без ручных команд (2026-11-09)
 
 Закрыт отказ `H2CommandBuilder` от генерации (`NotSupportedException` на

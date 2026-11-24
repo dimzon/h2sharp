@@ -662,6 +662,13 @@ public sealed class H2DataReader : DbDataReader, IDbColumnSchemaGenerator
             Value.Bigint => fromInt64(cell.GetLong()),
             Value.Real => fromSingle(cell.GetFloat()),
             Value.Double => fromDouble(cell.GetDouble()),
+            // A floating-point reader asks for the number, not for an exact decimal: a
+            // NUMERIC from a division has a scale far above decimal's 28, and converting
+            // through decimal would refuse it before a perfectly representable double is
+            // produced. The exact readers (GetDecimal and the integer getters) still go
+            // through BigDecimal, where losing digits is not acceptable.
+            Value.Numeric or Value.Decfloat when typeof(T) == typeof(double) => fromDouble(cell.GetDouble()),
+            Value.Numeric or Value.Decfloat when typeof(T) == typeof(float) => fromSingle(cell.GetFloat()),
             Value.Numeric or Value.Decfloat => fromDecimal(H2ValueMapper.ToDecimal(cell)),
             Value.Char or Value.Varchar or Value.VarcharIgnorecase or Value.Clob
                 => fromString(cell.GetString()!),

@@ -69,6 +69,21 @@ public sealed class AdoMappingEdgeTests
     }
 
     [Fact]
+    public void ADoubleIsReadFromANumericWhoseScaleExceedsDecimal()
+    {
+        // A NUMERIC wider than decimal (scale 40 here) is still a double the reader can
+        // return; GetDecimal keeps the exactness rule and refuses it.
+        using H2Connection connection = Open("ado_wide_numeric");
+        using DbCommand command = connection.CreateCommand();
+        command.CommandText = "SELECT 1.0854630208333333333333333333333333333333";
+        using DbDataReader reader = command.ExecuteReader();
+
+        Assert.True(reader.Read());
+        Assert.Equal(1.0854630208333333, reader.GetDouble(0), 15);
+        _ = Assert.Throws<OverflowException>(() => reader.GetDecimal(0));
+    }
+
+    [Fact]
     public void TheAmbientTransactionCannotBeReplaced()
     {
         using H2Connection connection = Open("ado_enlist");

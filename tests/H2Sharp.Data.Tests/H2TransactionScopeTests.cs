@@ -91,6 +91,56 @@ public sealed class H2TransactionScopeTests
         Assert.Equal(2, Count(control));
     }
 
+    [Fact]
+    public void AnExplicitEnlistmentEndsWithACloseSoTheReopenedConnectionCanBeginATransaction()
+    {
+        // A closed connection has no session of its own any more: the earlier session stays
+        // with its enlistment, and the reopened connection is free to begin a local
+        // transaction. The completed explicit transaction still rolls back its old session.
+        using H2Connection connection = Open("tx_scope_explicit_reopen");
+        using var transaction = new CommittableTransaction();
+
+        connection.EnlistTransaction(transaction);
+        connection.Close();
+        connection.Open();
+
+        using (DbTransaction local = connection.BeginTransaction())
+        {
+            local.Rollback();
+        }
+
+        transaction.Rollback();
+    }
+
+    [Fact]
+    public void AReopenedConnectionInsideANestedScopeServesThatScope()
+    {
+        // The root scope keeps the session the close detached, and the nested independent
+        // scope gets a session of its own. Both complete on their own transaction.
+        using H2Connection control = Open("tx_scope_nested_reuse");
+        Execute(control, "CREATE TABLE T(ID INT)");
+
+        using H2Connection connection = Open("tx_scope_nested_reuse");
+        using (var root = new TransactionScope())
+        {
+            connection.EnlistTransaction(Transaction.Current);
+            Execute(connection, "INSERT INTO T VALUES (1)");
+            connection.Close();
+
+            using (var nested = new TransactionScope(TransactionScopeOption.RequiresNew))
+            {
+                connection.Open();
+                connection.EnlistTransaction(Transaction.Current);
+                Execute(connection, "INSERT INTO T VALUES (2)");
+                nested.Complete();
+            }
+
+            root.Complete();
+        }
+
+        Assert.Equal(2, Count(control));
+    }
+
     private static H2Connection Open(string name)
     {
         return H2TestDataSource.Open("Data Source=" + name + ";Storage=Memory");

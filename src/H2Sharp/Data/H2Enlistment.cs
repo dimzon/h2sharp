@@ -20,13 +20,17 @@ internal sealed class H2Enlistment : IEnlistmentNotification, ISinglePhaseNotifi
 {
     private H2Connection? connection;
 
+    private readonly Engine.SessionLocal session;
+
     /// <summary>
-    /// Creates the enlistment for a connection.
+    /// Creates the enlistment for a connection and the session transaction it owns.
     /// </summary>
     /// <param name="connection">the enlisted connection</param>
-    internal H2Enlistment(H2Connection connection)
+    /// <param name="session">the session whose transaction the enlistment completes</param>
+    internal H2Enlistment(H2Connection connection, Engine.SessionLocal session)
     {
         this.connection = connection;
+        this.session = session;
     }
 
     /// <inheritdoc/>
@@ -94,6 +98,6 @@ internal sealed class H2Enlistment : IEnlistmentNotification, ISinglePhaseNotifi
     {
         H2Connection? current = connection;
         connection = null;
-        current?.CompleteEnlisted(commit);
+        current?.CompleteEnlisted(session, commit);
     }
 }
