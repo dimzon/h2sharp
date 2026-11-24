@@ -16201,3 +16201,32 @@ block/line-комментариев с Unicode whitespace, включая лит
 
 Полный Release-прогон `Category!=BlockedByPort`: 9002 passed, 33 skipped, 0 failed;
 targeted tokenizer Oracle/stress/allocation — 27/27.
+
+### Perf: named-parameter rewrite plan кэшируется на команде (24 ноября 2026)
+
+D-053 (виза пользователя получена): `H2Command` получил internal single-entry cache
+immutable rewrite-плана. Ключ — ordinal исходный SQL, immutable `Mode` и ordered
+snapshot имён параметров с нормализацией D-025. План хранит только rewritten SQL и
+source indexes; живые `H2Parameter`, values, types, connection/session и containers
+не удерживаются. `SessionLocal.PrepareCommand` остаётся единственным engine cache.
+
+`H2ParameterCollection.NameEquals` получил span-overload, поэтому cache hit не
+материализует trimmed strings. Значения, `DbType`, missing/null/`DBNull.Value` и
+mixed-form errors перечитываются при каждом выполнении.
+
+`NamedParameterBench` (2/20/100 параметров, .NET 10):
+
+| Параметры | Было | Стало | Allocated было → стало |
+|---:|---:|---:|---:|
+| 2 | 1,457 µs | 0,626 µs | 3,55 → 1,68 КБ |
+| 20 | 12,241 µs | 1,543 µs | 25,34 → 2,1 КБ |
+| 100 | 176,658 µs | 5,050 µs | 378,3 → 3,98 КБ |
+
+Новые `H2NamedParameterRewriteCacheTests` проверяют mutations, rename, missing/null,
+mixed forms, dollar contexts, multi-statement, command text/mode changes и отсутствие
+удержания удалённых параметров. `H2NamedParameterAllocationTests` фиксирует 0 B на
+plan hit и отсутствие rewrite-аллокаций в повторном ExecuteScalar.
+
+Targeted: named behavior 37/37, allocation 4/4, существующие named/ADO/Oracle suites
+зелёные. Полный Release-прогон `Category!=BlockedByPort`: 9025 passed, 33 skipped,
+0 failed; финальная сборка без предупреждений.

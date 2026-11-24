@@ -49,6 +49,12 @@ public sealed class H2Command : DbCommand
     /// </summary>
     private readonly H2ParameterCollection parameterCollection;
 
+    /// <summary>
+    /// D-053: memoizes only the pure ADO.NET named-parameter rewrite for this command. Engine
+    /// prepared statements and their metadata invalidation remain in SessionLocal.
+    /// </summary>
+    private readonly H2ParameterRewriteCache parameterRewriteCache = new();
+
     private int openReaders;
 
     /// <summary>
@@ -483,8 +489,6 @@ public sealed class H2Command : DbCommand
         }
     }
 
-    private static readonly List<H2Parameter> NoParameters = [];
-
     /// <summary>
     /// Prepares the text, binds the values, and hands back the running commands: one per
     /// statement the text holds.
@@ -504,11 +508,11 @@ public sealed class H2Command : DbCommand
         H2Connection owner = connection!;
 
         string text = commandText;
-        List<H2Parameter> ordered = NoParameters;
+        H2ParameterRewritePlan? rewritePlan = null;
         if (parameters.Count > 0 || commandText.AsSpan().IndexOf('$') >= 0)
         {
-            (text, ordered) = H2ParameterRewriter.Rewrite(
-                commandText, parameterCollection, current);
+            rewritePlan = parameterRewriteCache.GetOrCreate(commandText, parameterCollection, current);
+            text = rewritePlan.RewrittenText;
         }
 
         if (owner.IsSessionContextConnection)
@@ -581,7 +585,10 @@ public sealed class H2Command : DbCommand
         {
             Expressions.Parameter parameter = (Expressions.Parameter)engineParameter;
             int index = parameter.GetIndex();
-            if (index < 0 || index >= ordered.Count)
+            int sourceIndex = rewritePlan is not null && index >= 0 && index < rewritePlan.SourceIndexes.Length
+                ? rewritePlan.SourceIndexes[index]
+                : -1;
+            if (sourceIndex < 0)
             {
                 // No value was supplied for this parameter at all: leave it unset, as
                 // the reference does. Reading it fails with ParameterNotSet1, unless
@@ -589,19 +596,20 @@ public sealed class H2Command : DbCommand
                 continue;
             }
 
-            object? value = ordered[index].Value;
+            H2Parameter source = (H2Parameter)parameters[sourceIndex];
+            object? value = source.Value;
             if (value is null)
             {
                 throw new InvalidOperationException(
-                    "Parameter '" + ordered[index].ParameterName + "' has no value;"
+                    "Parameter '" + source.ParameterName + "' has no value;"
                     + " use DBNull.Value for NULL");
             }
 
-            // The declared type of the parameter goes with the value: a TimeSpan declared as a
-            // time of day is a TIME, and the same value without that declaration is an
+            // The declared type of the parameter goes with the value: a TimeSpan declared as
+            // a time of day is TIME, and the same value without that declaration is an
             // INTERVAL DAY TO SECOND.
             parameter.SetValue(
-                H2ValueMapper.ToValue(value, ordered[index].DbType, current, current.GetDataHandler()), false);
+                H2ValueMapper.ToValue(value, source.DbType, current, current.GetDataHandler()), false);
         }
 
         return containers;

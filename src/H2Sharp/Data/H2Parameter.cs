@@ -263,19 +263,25 @@ public sealed class H2ParameterCollection : DbParameterCollection
     /// mistake in the caller's parameter name.
     /// </summary>
     private static bool NameEquals(string name, string other)
-    {
-        return string.Equals(Trim(name), Trim(other), StringComparison.Ordinal);
-    }
+        => NameEquals(name.AsSpan(), other.AsSpan());
 
-    private static string Trim(string name)
+    /// <summary>
+    /// Span form used by the command-local rewrite plan, where a cache hit must compare names
+    /// without materializing trimmed strings.
+    /// </summary>
+    internal static bool NameEquals(ReadOnlySpan<char> name, ReadOnlySpan<char> other)
     {
-        ReadOnlySpan<char> span = name.AsSpan();
-        if (span.Length > 0 && span[0] == '$')
+        if (!name.IsEmpty && name[0] == '$')
         {
-            span = span[1..];
+            name = name[1..];
         }
 
-        return span.ToString();
+        if (!other.IsEmpty && other[0] == '$')
+        {
+            other = other[1..];
+        }
+
+        return name.SequenceEqual(other);
     }
 
     private static H2Parameter AsParameter(object value)

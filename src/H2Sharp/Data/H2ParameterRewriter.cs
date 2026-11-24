@@ -16,6 +16,10 @@
  *
  * Names are case-sensitive: "$id" and "$Id" are different parameters. A name that has no
  * parameter is an error rather than a silently unused placeholder.
+ *
+ * D-053: one command may memoize the immutable result of this pure ADO.NET rewrite. The plan
+ * contains text and structural indexes only, never live parameters or values; the engine's
+ * prepared-command cache remains the sole SQL command cache.
  */
 using System;
 using System.Collections.Generic;
@@ -27,48 +31,116 @@ using H2Sharp.Util;
 namespace H2Sharp.Data;
 
 /// <summary>
+/// One immutable named-parameter rewrite and the collection indexes its engine parameters use.
+/// </summary>
+internal sealed class H2ParameterRewritePlan
+{
+    private readonly string[] parameterNames;
+
+    private readonly int[] sourceIndexes;
+
+    internal H2ParameterRewritePlan(
+        string originalText, Mode mode, string[] parameterNames, string rewrittenText, int[] sourceIndexes)
+    {
+        OriginalText = originalText;
+        Mode = mode;
+        this.parameterNames = parameterNames;
+        RewrittenText = rewrittenText;
+        this.sourceIndexes = sourceIndexes;
+    }
+
+    internal string OriginalText { get; }
+
+    internal Mode Mode { get; }
+
+    internal string RewrittenText { get; }
+
+    internal ReadOnlySpan<int> SourceIndexes => sourceIndexes;
+
+    /// <summary>
+    /// Compares the live command inputs with the snapshotted key without allocating. Values and
+    /// types are deliberately absent: binding reads them from the current parameter objects.
+    /// </summary>
+    internal bool Matches(string text, H2ParameterCollection parameters, Mode mode)
+    {
+        if (!ReferenceEquals(Mode, mode)
+            || !string.Equals(OriginalText, text, StringComparison.Ordinal)
+            || parameterNames.Length != parameters.Count)
+        {
+            return false;
+        }
+
+        for (int i = 0; i < parameterNames.Length; i++)
+        {
+            H2Parameter parameter = (H2Parameter)parameters[i];
+            if (!H2ParameterCollection.NameEquals(parameter.ParameterName.AsSpan(), parameterNames[i].AsSpan()))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+}
+
+/// <summary>
+/// A bounded, command-local memo of D-025's rewrite. It is not a prepared-command cache and does
+/// not participate in database metadata invalidation.
+/// </summary>
+internal sealed class H2ParameterRewriteCache
+{
+    private H2ParameterRewritePlan? plan;
+
+    internal H2ParameterRewritePlan GetOrCreate(
+        string text, H2ParameterCollection parameters, CastDataProvider provider)
+    {
+        Mode mode = provider.GetMode();
+        if (plan is { } current && current.Matches(text, parameters, mode))
+        {
+            return current;
+        }
+
+        H2ParameterRewritePlan created = H2ParameterRewriter.Rewrite(text, parameters, provider, mode);
+        plan = created;
+        return created;
+    }
+}
+
+/// <summary>
 /// Rewrites named parameters to indexed ones.
 /// </summary>
 internal static class H2ParameterRewriter
 {
     /// <summary>
-    /// Rewrites the text and orders the values the placeholders take.
+    /// Rewrites the text and records which collection slot supplies each engine parameter.
     /// </summary>
     /// <param name="text">the command text</param>
     /// <param name="parameters">the command parameters, by name</param>
-    /// <param name="provider">where the mode comes from</param>
-    /// <returns>the rewritten text and the values in placeholder order</returns>
-    internal static (string Text, List<H2Parameter> Ordered) Rewrite(
-        string text, H2ParameterCollection parameters, CastDataProvider provider)
+    /// <param name="provider">where the tokenizer settings come from</param>
+    /// <param name="mode">the immutable tokenizer mode</param>
+    /// <returns>the immutable rewrite plan</returns>
+    internal static H2ParameterRewritePlan Rewrite(
+        string text, H2ParameterCollection parameters, CastDataProvider provider, Mode mode)
     {
+        string[] parameterNames = SnapshotNames(parameters);
         if (text.AsSpan().IndexOf('$') < 0)
         {
-            if (parameters.Count == 0)
+            int[] positional = new int[parameters.Count];
+            for (int i = 0; i < positional.Length; i++)
             {
-                return (text, []);
+                positional[i] = i;
             }
 
-            // No '$' anywhere means there are no named parameters: the engine's own "?"
-            // positions take the values in collection order. The binding walk only indexes
-            // this list for the parameters the engine created, so the text does not have to
-            // be scanned for '?' — a command without placeholders simply leaves it unused.
-            List<H2Parameter> positional = [];
-            foreach (H2Parameter parameter in parameters)
-            {
-                positional.Add(parameter);
-            }
-
-            return (text, positional);
+            return new H2ParameterRewritePlan(text, mode, parameterNames, text, positional);
         }
 
         Tokenizer tokenizer = new(
             provider, identifiersToUpper: true, identifiersToLower: false, nonKeywords: null);
         List<Token> tokens = tokenizer.Tokenize(text, false, new BitSet());
-        Mode mode = provider.GetMode();
 
         List<(int Start, int End, int Index)> replacements = [];
         Dictionary<string, int> indexes = new(StringComparer.Ordinal);
-        List<H2Parameter> namedParameters = [];
+        List<int> sourceIndexes = [];
         bool hasNamed = false;
         bool hasAnonymous = false;
         bool hasExplicitIndexed = false;
@@ -139,7 +211,7 @@ internal static class H2ParameterRewriter
             {
                 index = indexes.Count + 1;
                 indexes.Add(name, index);
-                namedParameters.Add((H2Parameter)parameters[parameterIndex]);
+                sourceIndexes.Add(parameterIndex);
             }
 
             replacements.Add((start, nameEnd, index));
@@ -154,19 +226,28 @@ internal static class H2ParameterRewriter
 
         if (hasNamed)
         {
-            return (Apply(text, replacements), namedParameters);
+            return new H2ParameterRewritePlan(
+                text, mode, parameterNames, Apply(text, replacements), sourceIndexes.ToArray());
         }
 
-        List<H2Parameter> ordered = [];
-        if (hasParameter)
+        int[] ordered = new int[hasParameter ? parameters.Count : 0];
+        for (int i = 0; i < ordered.Length; i++)
         {
-            foreach (H2Parameter parameter in parameters)
-            {
-                ordered.Add(parameter);
-            }
+            ordered[i] = i;
         }
 
-        return (text, ordered);
+        return new H2ParameterRewritePlan(text, mode, parameterNames, text, ordered);
+    }
+
+    private static string[] SnapshotNames(H2ParameterCollection parameters)
+    {
+        string[] names = new string[parameters.Count];
+        for (int i = 0; i < names.Length; i++)
+        {
+            names[i] = ((H2Parameter)parameters[i]).ParameterName;
+        }
+
+        return names;
     }
 
     private static int ReadNameEnd(string text, int start, Mode mode)

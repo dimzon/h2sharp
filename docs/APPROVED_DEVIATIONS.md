@@ -852,3 +852,33 @@ format strings. Java-only поля не переводятся: они полу�
 Отдельно: `TO_CHAR` для date-time в текущем порте идёт через тот же
 .NET-форматер; это не расширяет данное решение на Oracle-модель `TO_CHAR`,
 которая требует отдельного разбора и в этой записи не утверждается.
+
+### D-053. Per-H2Command immutable named-parameter rewrite-plan cache
+
+Указание пользователя (2026-11-24): взять следующей оптимизацией
+`Named-parameter cache`; утверждён план с одним immutable rewrite-планом на
+`H2Command`.
+
+Основание: D-025 уже переписывает `$name` в эталонный `$N` до `PrepareCommand`.
+Повторное выполнение команды заново токенизировало SQL и заново искало имена,
+хотя engine prepared-command cache уже был тёплым. Memoization чистого ADO.NET
+rewrite не меняет SQL/parser/Prepared semantics.
+
+Границы:
+
+* кэш internal, single-entry и принадлежит только одному `H2Command`;
+* ключ — ordinal исходный текст, immutable `Mode` и ordered snapshot имён с
+  той же нормализацией D-025 (один ведущий `$`, далее `Ordinal`);
+* план хранит только rewritten SQL и structural source indexes; он не хранит
+  `H2Parameter`, CLR values, engine `Value`, connection/session или containers;
+* `Value`, `DbType`, missing/null/`DBNull.Value` и mixed-form errors проверяются
+  заново при каждом выполнении;
+* `SessionLocal.PrepareCommand` остаётся единственным prepared-command cache;
+  его metadata invalidation и `CanReuse` lifecycle не меняются;
+* observable SQL/error behavior сохраняется, включая приоритет ошибок.
+
+Статус: реализовано в `H2Command`/`H2ParameterRewriter`.
+Регрессия: `H2NamedParameterRewriteCacheTests`,
+`H2NamedParameterAllocationTests`.
+Аллокации: plan hit — 0 B; end-to-end 100 named parameters — 378,3 → 3,98 КБ/op.
+Проверено: полный Release-прогон `Category!=BlockedByPort`.
