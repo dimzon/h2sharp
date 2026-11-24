@@ -1651,7 +1651,7 @@ public sealed class Tokenizer
     /// </summary>
     private static int SkipWhitespace(string sql, int end, int i)
     {
-        if (i <= end)
+        while (i <= end)
         {
             int skip = sql.AsSpan(i, end + 1 - i).IndexOfAnyExcept(AsciiWhitespace);
             if (skip < 0)
@@ -1660,47 +1660,11 @@ public sealed class Tokenizer
             }
 
             i += skip;
-            if (sql[i] < 0x80)
-            {
-                if (sql[i] == '/' && i < end)
-                {
-                    char c2 = sql[i + 1];
-                    if (c2 == '*')
-                    {
-                        return SkipWhitespace(sql, end, SkipBracketedComment(sql, end, i));
-                    }
-
-                    if (c2 == '/')
-                    {
-                        return SkipWhitespace(sql, end, SkipSimpleComment(sql, end, i));
-                    }
-                }
-
-                return i;
-            }
-        }
-
-        while (i <= end)
-        {
-            // Same split as the identifier scan: a high surrogate is the only character whose
-            // answer needs the pair, everything else reads as is with the same result.
             char c = sql[i];
-            int cp;
-            bool isWs;
-            if (JavaCharacter.IsHighSurrogate(c))
+            if (c < 0x80)
             {
-                cp = JavaCharacter.CodePointAt(sql, i);
-                isWs = JavaCharacter.IsWhitespace(cp);
-            }
-            else
-            {
-                cp = c;
-                isWs = JavaCharacter.IsWhitespace(c);
-            }
-
-            if (!isWs)
-            {
-                if (cp == '/' && i < end)
+                // The sweep above already removed every ASCII whitespace character.
+                if (c == '/' && i < end)
                 {
                     char c2 = sql[i + 1];
                     if (c2 == '*')
@@ -1716,7 +1680,17 @@ public sealed class Tokenizer
                     }
                 }
 
-                break;
+                return i;
+            }
+
+            // Same split as the identifier scan: a high surrogate is the only character whose
+            // answer needs the pair, everything else reads as is with the same result.
+            int cp = JavaCharacter.IsHighSurrogate(c)
+                ? JavaCharacter.CodePointAt(sql, i)
+                : c;
+            if (!JavaCharacter.IsWhitespace(cp))
+            {
+                return i;
             }
 
             i += JavaCharacter.CharCount(cp);

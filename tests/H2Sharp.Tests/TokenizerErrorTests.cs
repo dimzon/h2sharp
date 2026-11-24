@@ -9,6 +9,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Text;
 using H2Sharp;
 using H2Sharp.Command;
 using H2Sharp.Engine;
@@ -83,6 +84,39 @@ public sealed class TokenizerErrorTests
             .Single(token => token.TokenType == Token.Literal).GetValue(provider)!.GetInt());
         Assert.Equal("A", Tokenize("\u3000A\u3000")
             .Single(token => token.AsIdentifier == "A").Text);
+    }
+
+    /// <summary>
+    /// A comment-heavy statement and a literal split by thousands of comments must not consume
+    /// one managed stack frame per comment. Mixed line/block comments and Unicode whitespace
+    /// also force the iterative path back through the ASCII sweep after every gap.
+    /// </summary>
+    [Fact]
+    public void ManyAdjacentCommentsDoNotOverflowTheStack()
+    {
+        string gap = string.Concat(Enumerable.Repeat("/* c */", 20_000));
+        Assert.Equal("ab", Literal("SELECT 'a'" + gap + "'b'", new TestCastDataProvider()));
+
+        StringBuilder sql = new("SELECT");
+        for (int i = 0; i < 20_000; i++)
+        {
+            switch (i % 3)
+            {
+                case 0:
+                    _ = sql.Append("/* c */");
+                    break;
+                case 1:
+                    _ = sql.Append("// c\n");
+                    break;
+                default:
+                    _ = sql.Append('\u3000');
+                    break;
+            }
+        }
+
+        sql.Append('1');
+        Token literal = Assert.Single(Tokenize(sql.ToString()), token => token.TokenType == Token.Literal);
+        Assert.Equal(1, literal.GetValue(new TestCastDataProvider())!.GetInt());
     }
 
     private static string Literal(string sql, CastDataProvider provider)

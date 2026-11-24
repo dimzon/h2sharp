@@ -16184,3 +16184,20 @@ mapping байта — smallint. `H2ValueMapper` видел `byte[]` раньш�
 сброс и повторную привязку параметров и некэшируемость duplicate-key INSERT.
 Полный Release-прогон `Category!=BlockedByPort`: 9000 passed, 33 skipped, 0 failed;
 финальная сборка без предупреждений, targeted prepare/recompile Oracle — 22/22.
+
+### Tokenizer: последовательные комментарии больше не рекурсивны (24 ноября 2026)
+
+`Tokenizer.SkipWhitespace` после каждого `/* ... */` или `// ...` вызывал сам себя.
+H2 2.5 в `Tokenizer.skipWhitespace` использует один цикл. В порте 20 000 подряд идущих
+комментариев давали `Stack overflow`; стресс-тест воспроизвёл падение testhost до правки.
+
+ASCII SIMD-пропуск whitespace сохранён, Unicode-проверка объединена с тем же циклом.
+Добавлены Oracle-сверка 10 000 block-комментариев с JVM и стресс-тест 20 000 смешанных
+block/line-комментариев с Unicode whitespace, включая литерал, разбитый комментариями.
+
+`CommentSkipBench` (10/100/1000 комментариев) в повторном замере показывает небольшое
+улучшение на 1000 комментариях: 37,5 → 36,3 µs; managed-аллокации не изменились.
+Главный эффект — линейный стек и отсутствие переполнения, а не заметный выигрыш времени.
+
+Полный Release-прогон `Category!=BlockedByPort`: 9002 passed, 33 skipped, 0 failed;
+targeted tokenizer Oracle/stress/allocation — 27/27.

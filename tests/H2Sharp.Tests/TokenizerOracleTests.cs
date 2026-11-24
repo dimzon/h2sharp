@@ -296,6 +296,20 @@ public sealed class TokenizerOracleTests
     }
 
     /// <summary>
+    /// Consecutive comments used to recurse once per comment in the port. The reference loops,
+    /// and a generated corpus large enough to overflow a managed stack must still produce the
+    /// same three token readings.
+    /// </summary>
+    [JavaOracleFact]
+    public void ManyAdjacentBlockCommentsMatchTheReference()
+    {
+        string sql = "SELECT" + string.Concat(Enumerable.Repeat("/* c */", 10_000)) + "1";
+        (List<string> java, List<string> csharp) = Read(corpus: [sql]);
+
+        Assert.Equal(java, csharp);
+    }
+
+    /// <summary>
     /// MSSQLServer reads [names] as quoted identifiers; every other mode reads the same
     /// characters as an open bracket keyword.
     /// </summary>
