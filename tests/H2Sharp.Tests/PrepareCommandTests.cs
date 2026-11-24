@@ -21,11 +21,13 @@ using H2Sharp.Command.Ddl;
 using H2Sharp.Command.Dml;
 using H2Sharp.Command.Query;
 using H2Sharp.Engine;
+using H2Sharp.Expressions;
 using H2Sharp.Indexes;
 using H2Sharp.MvStore;
 using H2Sharp.MvStore.Db;
 using H2Sharp.MvStore.Tx;
 using H2Sharp.Tables;
+using H2Sharp.Values;
 using Xunit;
 
 namespace H2Sharp.Tests;
@@ -186,6 +188,69 @@ public sealed class PrepareCommandTests
         Assert.ThrowsAny<Exception>(() => session.PrepareCommand("SELECT 1"));
     }
 
+    [Theory]
+    [InlineData("INSERT INTO T VALUES (1, 'b')")]
+    [InlineData("UPDATE T SET NAME = 'b'")]
+    [InlineData("DELETE FROM T")]
+    [InlineData("MERGE INTO T KEY(ID) VALUES (1, 'b')")]
+    public void AClosedDataChangeStatementIsReused(string sql)
+    {
+        SessionLocal session = NewSession();
+
+        CommandContainer first = AsContainer(session.PrepareCommand(sql));
+        Assert.IsAssignableFrom<DataChangeStatement>(first.GetPreparedCommand());
+        Assert.True(first.IsCacheable());
+        first.Close();
+
+        Assert.Same(first, session.PrepareCommand(sql));
+    }
+
+    [Fact]
+    public void AReusedInsertResetsAndRebindsItsParameters()
+    {
+        SessionLocal session = NewSession();
+        const string Sql = "INSERT INTO T VALUES (?, ?)";
+
+        CommandContainer insert = AsContainer(session.PrepareCommand(Sql));
+        List<ParameterInterface> parameters = insert.GetParameters();
+        parameters[0].SetValue(ValueInteger.Get(1), false);
+        parameters[1].SetValue(ValueVarchar.Get("first"), false);
+        Assert.Equal(1, insert.ExecuteUpdate(false).GetUpdateCount());
+        insert.Close();
+
+        CommandContainer reused = AsContainer(session.PrepareCommand(Sql));
+        Assert.Same(insert, reused);
+        Assert.Same(parameters[0], reused.GetParameters()[0]);
+        Assert.Same(parameters[1], reused.GetParameters()[1]);
+        Assert.Same(ValueNull.Instance, ((Parameter)parameters[0]).GetValue(session));
+        Assert.Same(ValueNull.Instance, ((Parameter)parameters[1]).GetValue(session));
+
+        parameters[0].SetValue(ValueInteger.Get(2), false);
+        parameters[1].SetValue(ValueVarchar.Get("second"), false);
+        Assert.Equal(1, reused.ExecuteUpdate(false).GetUpdateCount());
+        reused.Close();
+
+        CommandContainer rows = AsContainer(session.PrepareCommand("SELECT ID, NAME FROM T ORDER BY ID"));
+        Assert.Equal(["=1:first", "=2:second"], Drain(rows));
+    }
+
+    [Fact]
+    public void AnInsertWithDuplicateKeyAssignmentsIsNotCached()
+    {
+        using H2Sharp.Data.H2Connection connection = new(
+            "Data Source=duplicate_cache_" + Guid.NewGuid().ToString("N") + ";Storage=Memory;Mode=MySQL");
+        connection.Open();
+        SessionLocal session = connection.Session!;
+        session.PrepareCommand("CREATE TABLE T(ID INT, NAME VARCHAR)").ExecuteUpdate(false);
+        const string Sql = "INSERT INTO T VALUES (1, 'b') ON DUPLICATE KEY UPDATE NAME = 'updated'";
+
+        CommandContainer first = AsContainer(session.PrepareCommand(Sql));
+        Assert.False(first.IsCacheable());
+        first.Close();
+
+        Assert.NotSame(first, session.PrepareCommand(Sql));
+    }
+
     [Fact]
     public void ACommandIsHandedBackOnlyAfterItHasBeenClosed()
     {
@@ -257,6 +322,19 @@ public sealed class PrepareCommandTests
         // A schema that is not there is the reference's error, and not a null that a caller has
         // to check for.
         Assert.ThrowsAny<Exception>(() => session.SetCurrentSchemaName("NOPE"));
+    }
+
+    private static List<string> Drain(CommandContainer command)
+    {
+        using H2Sharp.Result.ResultInterface result = command.Query(0);
+        List<string> rows = [];
+        while (result.Next())
+        {
+            Value?[] row = result.CurrentRow();
+            rows.Add("=" + row[0] + ":" + row[1]!.GetString());
+        }
+
+        return rows;
     }
 
     private static CommandContainer AsContainer(CommandInterface command) => (CommandContainer)command;

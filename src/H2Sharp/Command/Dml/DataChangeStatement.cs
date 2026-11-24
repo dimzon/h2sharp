@@ -59,10 +59,8 @@ public abstract class DataChangeStatement : Prepared
     /// </summary>
     public override void Prepare()
     {
-        // Prepared once, and only once. The flag is here rather than in the subclass because a
-        // statement is prepared again on every re-use of a cached command, and doing the work a
-        // second time would bind the table and the columns against a database that has moved on
-        // since.
+        // Prepared once, and only once. Reuse keeps the bound plan; a recompile constructs a
+        // new statement, so binding again here would repeat work the reference does only once.
         if (isPrepared)
         {
             return;
@@ -108,7 +106,7 @@ public abstract class DataChangeStatement : Prepared
     public override bool IsQuery() => false;
 
     /// <inheritdoc/>
-    public override bool IsCacheable() => false;
+    public override bool IsCacheable() => true;
 
 
     /// <summary>

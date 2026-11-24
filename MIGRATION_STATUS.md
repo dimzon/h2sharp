@@ -16165,3 +16165,22 @@ mapping байта — smallint. `H2ValueMapper` видел `byte[]` раньш�
 `20 = ANY(?)` с `byte[] {20}` и `DbType.Byte` возвращает 1.
 
 Локально: H2Sharp.Data.Tests 816/816.
+
+### Perf: подготовленные DML снова кэшируются как в H2 2.5 (24 ноября 2026)
+
+`DataChangeStatement.IsCacheable()` в порте возвращал `false`, хотя
+`org.h2.command.dml.DataChangeStatement.isCacheable()` возвращает `true`. Из-за этого
+повторные `INSERT`, `UPDATE`, `DELETE` и `MERGE` каждый раз проходили токенизацию,
+разбор и подготовку плана. Возвращено эталонное правило; `Insert.IsCacheable()`
+сохраняет эталонное исключение для `ON DUPLICATE KEY UPDATE` (`duplicateKeyAssignments`
+не null). Новых API и структурных отклонений нет.
+
+Добавлен `PreparedDmlBench`: один и тот же параметризованный `UPDATE` по первичному
+ключу, как в повторном OLTP-вызове. BenchmarkDotNet 0.14, .NET 10, 10 итераций:
+11,52 µs и 12,54 КБ/op до исправления; 6,92 µs и 9,2 КБ/op после
+(−40% времени, −27% managed-аллокаций).
+
+`PrepareCommandTests` теперь проверяют reuse закрытых INSERT/UPDATE/DELETE/MERGE,
+сброс и повторную привязку параметров и некэшируемость duplicate-key INSERT.
+Полный Release-прогон `Category!=BlockedByPort`: 9000 passed, 33 skipped, 0 failed;
+финальная сборка без предупреждений, targeted prepare/recompile Oracle — 22/22.

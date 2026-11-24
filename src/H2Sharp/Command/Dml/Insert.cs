@@ -395,6 +395,9 @@ public sealed class Insert : CommandWithValues, ResultTarget
     public void SetInsertFromSelect(bool value)
         => insertFromSelect = value;
 
+    /// <inheritdoc/>
+    public override bool IsCacheable() => duplicateKeyAssignments is null;
+
     /// <summary>
     /// Gets what a column becomes when the row duplicates a key.
     /// </summary>
