@@ -16351,3 +16351,25 @@ statement, а не очередь. `H2NextResultQueueTests` проверяет 2
 result sets, lazy updates и ранний Close. Полный Release-прогон
 `Category!=BlockedByPort`: 9039 passed, 33 skipped, 0 failed; финальная сборка без
 предупреждений.
+
+### Parser: top-level dispatch по token type и first character (24 ноября 2026)
+
+`ParseOneStatementInner` заменён на `ParsePrepared()` с эталонной структурой H2 2.5:
+token-type switch, quoted-identifier guard и ASCII-fold `name[0] & 0xFFDF`. Ветки
+A/B/C/D/E/G/H/I/M/P/R/S/T/U повторяют порядок `Parser.parsePrepared`. CREATE/DROP/ALTER
+пока делегируют выделенным dispatch-методам, которые сохраняют существующие family
+handlers и временные DTO adapters.
+
+`usedParameters` сбрасывается перед каждой из двух parse-попыток; nested PREPARE
+вызывает `ParsePrepared()` напрямую и не сбрасывает expected-list. `TABLE (...)`
+теперь всегда идёт в query, `? = CALL` поддержан, `USE` prepares `SET SCHEMA`,
+`BEGIN TRANSACTION` и `SHUTDOWN SCRIPT` полностью потребляют compat-слова.
+
+Единый реестр функций/агрегатов не изменён: `FunctionRegistry`, `AggregateRegistry`,
+`ReadFunction`, `ReadBuiltinFunctionIf`, aggregate callbacks и extension runtime
+остались нетронутыми. Registry gates: 107/107; parser/prepare gates: 272/272.
+
+`StatementDispatchBench` на rotating cache-miss DELETE с фиксированным JIT режимом:
+median 2,971 → 2,575 µs (−13%), mean 5,415 → 4,850 µs (−10%); managed-аллокации
+практически равны. Это modest win; основной результат — эталонная структура и
+edge-case parity.

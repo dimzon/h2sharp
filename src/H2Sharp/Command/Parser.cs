@@ -845,317 +845,305 @@ public sealed partial class Parser
         // list, so the failure can name everything the failing position expected.
         int statementStart = position;
         expectedList = null;
+        usedParameters = new BitSet();
         Prepared prepared;
         try
         {
-            prepared = ParseOneStatementInner();
+            prepared = ParsePrepared();
         }
         catch (H2SharpException e) when (e.H2ErrorCode == Api.ErrorCode.SyntaxError1)
         {
             position = statementStart;
             expectedList = [];
-            prepared = ParseOneStatementInner();
+            usedParameters = new BitSet();
+            prepared = ParsePrepared();
         }
 
         return prepared;
     }
 
-    private Prepared ParseOneStatementInner()
+    private Prepared ParsePrepared()
     {
         SessionLocal current = session ?? throw new TODOException("Parser.parsePrepared: this parser has no session");
         // Reference parse(): currentSelect and currentPrepared belong to one statement.
         currentSelect = null;
         currentPrepared = null;
-        while (position < tokens.Count && tokens[position].TokenType == Token.Semicolon)
-        {
-            position++;
-        }
 
         int start = position;
         recompileAlways = false;
+        Prepared? prepared = null;
+        switch (CurrentType)
+        {
+            case Token.EndOfInput:
+            case Token.Semicolon:
+                prepared = new Dml.NoOperation(current);
+                SetSql(prepared, start);
+                return prepared;
 
-        Prepared prepared;
-        if (position < tokens.Count && (IsDirectQuery(position)
-            || CurrentType == Token.OpenParen))
-        {
-            prepared = ParseQueryExpression(prepare: false);
+            case Token.Parameter:
+                // Out parameter: the reference gives it a dummy NULL before reading the call.
+                ReadParameter().SetValue(ValueNull.Instance, false);
+                Expect(Token.Equal, "=");
+                start = position;
+                ExpectWord("CALL");
+                prepared = ParseCall();
+                break;
+
+            case Token.OpenParen:
+            case ParserUtil.Select:
+            case ParserUtil.Table:
+            case ParserUtil.Values:
+            case ParserUtil.With:
+                prepared = ParseQueryExpression(prepare: false);
+                break;
+
+            case ParserUtil.Set:
+                Read();
+                prepared = PrepareSet(current);
+                break;
+
+            case ParserUtil.Identifier:
+                if (!Current.IsQuoted)
+                {
+                    // H2 folds only ASCII here; the switch considers A-Z only.
+                    switch (Current.AsIdentifier![0] & 0xFFDF)
+                    {
+                        case 'A':
+                            if (IsWord("ALTER", consume: false))
+                            {
+                                prepared = ParseAlterDispatch(current);
+                            }
+                            else if (IsWord("ANALYZE", consume: false))
+                            {
+                                prepared = PrepareAnalyze(current);
+                            }
+                            break;
+
+                        case 'B':
+                            if (IsWord("BACKUP", consume: false))
+                            {
+                                Read();
+                                ExpectWord("TO");
+                                Dml.BackupCommand backup = new(current);
+                                backup.SetSql(sql, null);
+                                backup.SetFileName(ReadExpression());
+                                prepared = backup;
+                            }
+                            else if (IsWord("BEGIN"))
+                            {
+                                if (!IsWord("WORK"))
+                                {
+                                    _ = IsWord("TRANSACTION");
+                                }
+
+                                prepared = new Dml.TransactionCommand(current, CommandInterface.Begin);
+                            }
+                            break;
+
+                        case 'C':
+                            if (IsWord("COMMIT"))
+                            {
+                                prepared = ParseCommit();
+                            }
+                            else if (IsWord("CREATE", consume: false))
+                            {
+                                prepared = ParseCreateDispatch(current);
+                            }
+                            else if (IsWord("CALL"))
+                            {
+                                prepared = ParseCall();
+                            }
+                            else if (IsWord("CHECKPOINT", consume: false))
+                            {
+                                Read();
+                                int type = IsWord("SYNC") ? CommandInterface.CheckpointSync : CommandInterface.Checkpoint;
+                                prepared = new Dml.TransactionCommand(current, type);
+                            }
+                            else if (IsWord("COMMENT", consume: false))
+                            {
+                                prepared = PrepareComment(current);
+                            }
+                            break;
+
+                        case 'D':
+                            if (IsWord("DELETE", consume: false))
+                            {
+                                Statement statement = ReadStatement();
+                                prepared = PrepareParsedStatement(current, statement);
+                            }
+                            else if (IsWord("DROP", consume: false))
+                            {
+                                prepared = ParseDropDispatch(current);
+                            }
+                            else if (ReadIfCompat("DECLARE"))
+                            {
+                                throw new TODOException(
+                                    "Parser.parseCreate: DECLARE GLOBAL TEMPORARY TABLE is not ported");
+                            }
+                            else if (current.GetMode().Enum != Engine.Mode.ModeEnum.MsSqlServer
+                                && ReadIfCompat("DEALLOCATE"))
+                            {
+                                _ = IsWord("PLAN");
+                                Ddl.DeallocateProcedure deallocate = new(current);
+                                deallocate.SetProcedureName(ReadIdentifier());
+                                prepared = deallocate;
+                            }
+                            break;
+
+                        case 'E':
+                            if (IsWord("EXPLAIN", consume: false))
+                            {
+                                prepared = PrepareExplain(start);
+                            }
+                            else if (IsWord("EXECUTE"))
+                            {
+                                if (IsWord("IMMEDIATE"))
+                                {
+                                    prepared = new Dml.ExecuteImmediate(current, ReadExpression());
+                                }
+                                else if (current.GetMode().Enum == Engine.Mode.ModeEnum.MsSqlServer)
+                                {
+                                    throw new TODOException(
+                                        "Parser.parseExecuteSQLServer: FunctionAlias is not ported (D-037)");
+                                }
+                                else
+                                {
+                                    prepared = ParseExecutePostgre();
+                                }
+                            }
+                            else if (current.GetMode().Enum == Engine.Mode.ModeEnum.MsSqlServer
+                                && ReadIfCompat("EXEC"))
+                            {
+                                throw new TODOException(
+                                    "Parser.parseExecuteSQLServer: FunctionAlias is not ported (D-037)");
+                            }
+                            break;
+
+                        case 'G':
+                            if (IsWord("GRANT"))
+                            {
+                                throw new TODOException(
+                                    "Parser.parseGrantRevoke: GrantRevoke, users, roles and rights are not ported (D-004)");
+                            }
+                            break;
+
+                        case 'H':
+                            if (IsWord("HELP"))
+                            {
+                                throw new TODOException("Parser.parseHelp: Help is not ported (D-027)");
+                            }
+                            break;
+
+                        case 'I':
+                            if (IsWord("INSERT"))
+                            {
+                                prepared = ParseInsert(start);
+                            }
+                            break;
+
+                        case 'M':
+                            if (IsWord("MERGE", consume: false))
+                            {
+                                prepared = PrepareMerge(current);
+                            }
+                            break;
+
+                        case 'P':
+                            if (IsWord("PREPARE"))
+                            {
+                                prepared = ParsePrepare();
+                            }
+                            break;
+
+                        case 'R':
+                            if (IsWord("ROLLBACK"))
+                            {
+                                prepared = ParseRollback();
+                            }
+                            else if (IsWord("REVOKE"))
+                            {
+                                throw new TODOException(
+                                    "Parser.parseGrantRevoke: GrantRevoke, users, roles and rights are not ported (D-004)");
+                            }
+                            else if (IsWord("RUNSCRIPT", consume: false))
+                            {
+                                prepared = PrepareRunScript(current);
+                            }
+                            else if (IsWord("RELEASE"))
+                            {
+                                prepared = ParseReleaseSavepoint();
+                            }
+                            else if (current.GetMode().ReplaceInto
+                                && !Current.IsQuoted && IsWord("REPLACE", consume: false, addExpected: false))
+                            {
+                                prepared = PrepareReplace(current);
+                            }
+                            else if (IsWord("REFRESH", consume: false))
+                            {
+                                prepared = PrepareRefreshMaterializedView(current);
+                            }
+                            break;
+
+                        case 'S':
+                            if (IsWord("SAVEPOINT"))
+                            {
+                                prepared = ParseSavepoint();
+                            }
+                            else if (IsWord("SCRIPT", consume: false))
+                            {
+                                prepared = PrepareScript(current);
+                            }
+                            else if (IsWord("SHUTDOWN", consume: false))
+                            {
+                                Read();
+                                int type = CommandInterface.Shutdown;
+                                if (IsWord("IMMEDIATELY")) type = CommandInterface.ShutdownImmediately;
+                                else if (IsWord("COMPACT")) type = CommandInterface.ShutdownCompact;
+                                else if (IsWord("DEFRAG")) type = CommandInterface.ShutdownDefrag;
+                                else _ = IsWord("SCRIPT");
+                                prepared = new Dml.TransactionCommand(current, type);
+                            }
+                            else if (!Current.IsQuoted && IsWord("SHOW", consume: false, addExpected: false))
+                            {
+                                prepared = PrepareShow(current);
+                            }
+                            break;
+
+                        case 'T':
+                            if (IsWord("TRUNCATE", consume: false))
+                            {
+                                prepared = PrepareTruncateTable(current);
+                            }
+                            break;
+
+                        case 'U':
+                            if (IsWord("UPDATE", consume: false))
+                            {
+                                Statement statement = ReadStatement();
+                                prepared = PrepareParsedStatement(current, statement);
+                            }
+                            else if (ReadIfCompat("USE"))
+                            {
+                                ReadIfEqualOrTo();
+                                Dml.Set use = new(current, Dml.SetTypes.Schema);
+                                use.SetExpression(ValueExpression.Get(ValueVarchar.Get(ReadIdentifier())));
+                                prepared = use;
+                            }
+                            break;
+                    }
+                }
+                break;
         }
-        else if (IsWord("EXPLAIN", consume: false))
+
+        if (prepared is null)
         {
-            prepared = PrepareExplain(start);
-        }
-        else if (IsWord("ANALYZE", consume: false))
-        {
-            prepared = PrepareAnalyze(current);
-        }
-        else if (IsWord("SCRIPT", consume: false))
-        {
-            prepared = PrepareScript(current);
-        }
-        else if (IsWord("RUNSCRIPT", consume: false))
-        {
-            prepared = PrepareRunScript(current);
-        }
-        else if (IsCreateMaterializedView())
-        {
-            prepared = PrepareCreateMaterializedView(current);
-        }
-        else if (IsWord("CREATE", consume: false)
-            && IsWordAt(position + 1, "OR") && IsWordAt(position + 2, "REPLACE")
-            && IsWordAt(position + 3, "SYNONYM"))
-        {
-            prepared = PrepareCreateSynonym(current);
-        }
-        else if (IsWord("CREATE", consume: false)
-            && (NextIs("VIEW") || NextIs("OR") || NextIs("FORCE")))
-        {
-            prepared = PrepareCreateView(current);
-        }
-        else if (IsWord("DROP", consume: false) && NextIs("MATERIALIZED"))
-        {
-            prepared = PrepareDropMaterializedView(current);
-        }
-        else if (IsWord("DROP", consume: false) && NextIs("VIEW"))
-        {
-            prepared = PrepareDropView(current);
-        }
-        else if (IsWord("DEALLOCATE", consume: false)
-            && current.GetMode().Enum != Engine.Mode.ModeEnum.MsSqlServer)
-        {
-            // PostgreSQL-style DEALLOCATE is disabled in MSSQLServer mode because
-            // PostgreSQL-style EXECUTE is redefined in this mode; the word is not consumed
-            // there, so the dispatcher refuses the statement the way the reference does.
-            Read();
-            _ = IsWord("PLAN");
-            Ddl.DeallocateProcedure command = new(current);
-            command.SetProcedureName(ReadIdentifier());
-            prepared = command;
-        }
-        else if (IsWord("REFRESH", consume: false))
-        {
-            prepared = PrepareRefreshMaterializedView(current);
-        }
-        else if (IsWord("ALTER", consume: false) && NextIs("VIEW"))
-        {
-            prepared = PrepareAlterView(current);
-        }
-        else if (IsWord("BACKUP", consume: false))
-        {
-            Read();
-            ExpectWord("TO");
-            Dml.BackupCommand command = new(current);
-            command.SetSql(sql, null);
-            command.SetFileName(ReadExpression());
-            prepared = command;
-        }
-        else if (IsWord("CHECKPOINT", consume: false))
-        {
-            Read();
-            int type = IsWord("SYNC") ? CommandInterface.CheckpointSync : CommandInterface.Checkpoint;
-            prepared = new Dml.TransactionCommand(current, type);
-        }
-        else if (IsWord("SHUTDOWN", consume: false))
-        {
-            Read();
-            int type = CommandInterface.Shutdown;
-            if (IsWord("IMMEDIATELY")) type = CommandInterface.ShutdownImmediately;
-            else if (IsWord("COMPACT")) type = CommandInterface.ShutdownCompact;
-            else if (IsWord("DEFRAG")) type = CommandInterface.ShutdownDefrag;
-            prepared = new Dml.TransactionCommand(current, type);
-        }
-        else if (IsWord("EXECUTE", consume: false) && NextIs("IMMEDIATE"))
-        {
-            Read();
-            Read();
-            prepared = new Dml.ExecuteImmediate(current, ReadExpression());
-        }
-        else if (IsWord("EXECUTE", consume: false))
-        {
-            Read();
-            if (current.GetMode().Enum == Engine.Mode.ModeEnum.MsSqlServer)
+            if (CurrentType == ParserUtil.Identifier && Current.IsQuoted)
             {
-                // The reference's parseExecuteSQLServer runs a CREATE ALIAS function, which
-                // this port does not have (D-037).
-                throw new TODOException(
-                    "Parser.parseExecuteSQLServer: FunctionAlias is not ported (D-037)");
+                throw GetSyntaxError();
             }
 
-            prepared = ParseExecutePostgre();
-        }
-        else if (IsWord("SHOW", consume: false))
-        {
-            prepared = PrepareShow(current);
-        }
-        else if (IsWord("SAVEPOINT")) prepared = ParseSavepoint();
-        else if (IsWord("RELEASE")) prepared = ParseReleaseSavepoint();
-        else if (IsWord("ROLLBACK")) prepared = ParseRollback();
-        else if (IsWord("COMMIT")) prepared = ParseCommit();
-        else if (IsWord("PREPARE")) prepared = ParsePrepare();
-        else if (IsWord("BEGIN")) { IsWord("WORK"); prepared = new Dml.TransactionCommand(current, CommandInterface.Begin); }
-        else if (IsWord("SET", consume: false))
-        {
-            Read();
-            prepared = PrepareSet(current);
-        }
-        else if (IsWord("CREATE", consume: false) && NextIs("USER"))
-        {
-            throw new TODOException(
-                "Parser.parseCreateUser: CreateUser and users are not ported (D-004)");
-        }
-        else if (IsWord("CREATE", consume: false) && NextIs("ROLE"))
-        {
-            throw new TODOException(
-                "Parser.parseCreateRole: CreateRole and roles are not ported (D-004)");
-        }
-        else if (IsWord("ALTER", consume: false) && NextIs("USER"))
-        {
-            throw new TODOException(
-                "Parser.parseAlterUser: AlterUser and users are not ported (D-004)");
-        }
-        else if (IsWord("DROP", consume: false) && NextIs("USER"))
-        {
-            throw new TODOException(
-                "Parser.parseDropUser: DropUser and users are not ported (D-004)");
-        }
-        else if (IsWord("DROP", consume: false) && NextIs("ROLE"))
-        {
-            throw new TODOException(
-                "Parser.parseDropRole: DropRole and roles are not ported (D-004)");
-        }
-        else if (IsWord("GRANT") || IsWord("REVOKE"))
-        {
-            throw new TODOException(
-                "Parser.parseGrantRevoke: GrantRevoke, users, roles and rights are not ported (D-004)");
-        }
-        else if (IsWord("CREATE", consume: false) && NextIs("SYNONYM"))
-        {
-            prepared = PrepareCreateSynonym(current);
-        }
-        else if (IsWord("DROP", consume: false) && NextIs("SYNONYM"))
-        {
-            prepared = PrepareDropSynonym(current);
-        }
-        else if (IsWord("CREATE", consume: false) && NextIs("CONSTANT"))
-        {
-            prepared = PrepareCreateConstant(current);
-        }
-        else if (IsWord("DROP", consume: false) && NextIs("CONSTANT"))
-        {
-            prepared = PrepareDropConstant(current);
-        }
-        else if (IsWord("CREATE", consume: false) && NextIs("SEQUENCE"))
-        {
-            prepared = PrepareCreateSequence(current);
-        }
-        else if (IsWord("ALTER", consume: false) && NextIs("TABLE"))
-        {
-            prepared = ParseAlterTable();
-        }
-        else if (IsWord("ALTER", consume: false) && NextIs("INDEX"))
-        {
-            prepared = PrepareAlterIndex(current);
-        }
-        else if (IsWord("ALTER", consume: false) && NextIs("SCHEMA"))
-        {
-            prepared = PrepareAlterSchema(current);
-        }
-        else if (IsWord("INSERT"))
-        {
-            prepared = ParseInsert(start);
-        }
-        else if (IsWord("CALL"))
-        {
-            prepared = ParseCall();
-        }
-        else if (IsWord("CREATE", consume: false) && NextIsTable())
-        {
-            Read();
-            bool memory = IsWord("MEMORY");
-            bool cached = !memory && IsWord("CACHED");
-            bool temporary = false;
-            bool globalTemporary = false;
-            if (IsWord("LOCAL"))
-            {
-                ExpectWord("TEMPORARY");
-                temporary = true;
-            }
-            else if (IsWord("GLOBAL"))
-            {
-                ExpectWord("TEMPORARY");
-                temporary = true;
-                globalTemporary = true;
-            }
-            else if (IsWord("TEMP") || IsWord("TEMPORARY"))
-            {
-                temporary = true;
-                globalTemporary = true;
-            }
-
-            bool persistIndexes = cached || !memory && current.GetDatabase().GetDefaultTableType() == Tables.Table.TYPE_CACHED;
-            ExpectWord("TABLE");
-            prepared = ParseCreateTable(temporary, globalTemporary, persistIndexes);
-        }
-        else if (IsWord("CREATE", consume: false)
-            && (NextIs("DOMAIN") || NextIs("TYPE") || NextIs("DATATYPE")))
-        {
-            prepared = PrepareCreateDomain(current);
-        }
-        else if (IsWord("ALTER", consume: false) && NextIs("TYPE"))
-        {
-            prepared = PrepareAlterType(current);
-        }
-        else if (IsWord("ALTER", consume: false) && NextIs("DOMAIN"))
-        {
-            prepared = PrepareAlterDomain(current);
-        }
-        else if (IsWord("DROP", consume: false)
-            && (NextIs("DOMAIN") || NextIs("TYPE") || NextIs("DATATYPE")))
-        {
-            prepared = PrepareDropDomain(current);
-        }
-        else if (IsWord("DROP", consume: false) && NextIs("TABLE"))
-        {
-            prepared = ParseDrop();
-        }
-
-        else if (IsWord("DROP", consume: false) && NextIs("ALL"))
-        {
-            prepared = PrepareDropAllObjects(current);
-        }
-        else if (IsWord("CREATE", consume: false) && NextIs("SCHEMA"))
-        {
-            prepared = PrepareCreateSchema(current);
-        }
-        else if (IsWord("ALTER", consume: false) && NextIs("SEQUENCE"))
-        {
-            prepared = PrepareAlterSequence(current);
-        }
-        else if (IsWord("DROP", consume: false) && NextIs("SEQUENCE"))
-        {
-            prepared = PrepareDropSequence(current);
-        }
-        else if (IsWord("DROP", consume: false) && NextIs("SCHEMA"))
-        {
-            prepared = PrepareDropSchema(current);
-        }
-        else if (IsWord("TRUNCATE", consume: false))
-        {
-            prepared = PrepareTruncateTable(current);
-        }
-        else if (IsWord("MERGE", consume: false))
-        {
-            prepared = PrepareMerge(current);
-        }
-        else if (IsWord("REPLACE", consume: false) && current.GetMode().ReplaceInto)
-        {
-            prepared = PrepareReplace(current);
-        }
-        else if (IsWord("COMMENT", consume: false))
-        {
-            prepared = PrepareComment(current);
-        }
-        else
-        {
+            // Temporary adapter for families whose prepared parser is not ported yet. The
+            // sessionless model API uses the same DTO reader and remains available.
             Statement statement = ReadStatement();
             statement.Sql = sql;
             prepared = PrepareParsedStatement(current, statement);
@@ -1193,6 +1181,199 @@ public sealed partial class Parser
         prepared.SetPrepareAlways(recompileAlways);
         prepared.SetParameterList(parameterList.Count == 0 ? null : parameterList);
         return prepared;
+    }
+
+    private Prepared ParseCreateDispatch(SessionLocal current)
+    {
+        if (IsCreateMaterializedView())
+        {
+            return PrepareCreateMaterializedView(current);
+        }
+
+        if (IsWordAt(position + 1, "OR") && IsWordAt(position + 2, "REPLACE")
+            && IsWordAt(position + 3, "SYNONYM"))
+        {
+            return PrepareCreateSynonym(current);
+        }
+
+        if (NextIs("VIEW") || NextIs("OR") || NextIs("FORCE"))
+        {
+            return PrepareCreateView(current);
+        }
+
+        if (NextIs("USER"))
+        {
+            throw new TODOException("Parser.parseCreateUser: CreateUser and users are not ported (D-004)");
+        }
+
+        if (NextIs("ROLE"))
+        {
+            throw new TODOException("Parser.parseCreateRole: CreateRole and roles are not ported (D-004)");
+        }
+
+        if (NextIs("SYNONYM"))
+        {
+            return PrepareCreateSynonym(current);
+        }
+
+        if (NextIs("CONSTANT"))
+        {
+            return PrepareCreateConstant(current);
+        }
+
+        if (NextIs("SEQUENCE"))
+        {
+            return PrepareCreateSequence(current);
+        }
+
+        if (NextIsTable())
+        {
+            Read();
+            bool memory = IsWord("MEMORY");
+            bool cached = !memory && IsWord("CACHED");
+            bool temporary = false;
+            bool globalTemporary = false;
+            if (IsWord("LOCAL"))
+            {
+                ExpectWord("TEMPORARY");
+                temporary = true;
+            }
+            else if (IsWord("GLOBAL"))
+            {
+                ExpectWord("TEMPORARY");
+                temporary = true;
+                globalTemporary = true;
+            }
+            else if (IsWord("TEMP") || IsWord("TEMPORARY"))
+            {
+                temporary = true;
+                globalTemporary = true;
+            }
+
+            bool persistIndexes = cached || !memory && current.GetDatabase().GetDefaultTableType() == Tables.Table.TYPE_CACHED;
+            ExpectWord("TABLE");
+            return ParseCreateTable(temporary, globalTemporary, persistIndexes);
+        }
+
+        if (NextIs("DOMAIN") || NextIs("TYPE") || NextIs("DATATYPE"))
+        {
+            return PrepareCreateDomain(current);
+        }
+
+        if (NextIs("SCHEMA"))
+        {
+            return PrepareCreateSchema(current);
+        }
+
+        Statement statement = ReadStatement();
+        return PrepareParsedStatement(current, statement);
+    }
+
+    private Prepared ParseDropDispatch(SessionLocal current)
+    {
+        if (NextIs("MATERIALIZED"))
+        {
+            return PrepareDropMaterializedView(current);
+        }
+
+        if (NextIs("VIEW"))
+        {
+            return PrepareDropView(current);
+        }
+
+        if (NextIs("USER"))
+        {
+            throw new TODOException("Parser.parseDropUser: DropUser and users are not ported (D-004)");
+        }
+
+        if (NextIs("ROLE"))
+        {
+            throw new TODOException("Parser.parseDropRole: DropRole and roles are not ported (D-004)");
+        }
+
+        if (NextIs("SYNONYM"))
+        {
+            return PrepareDropSynonym(current);
+        }
+
+        if (NextIs("CONSTANT"))
+        {
+            return PrepareDropConstant(current);
+        }
+
+        if (NextIs("TABLE"))
+        {
+            return ParseDrop();
+        }
+
+        if (NextIs("ALL"))
+        {
+            return PrepareDropAllObjects(current);
+        }
+
+        if (NextIs("DOMAIN") || NextIs("TYPE") || NextIs("DATATYPE"))
+        {
+            return PrepareDropDomain(current);
+        }
+
+        if (NextIs("SEQUENCE"))
+        {
+            return PrepareDropSequence(current);
+        }
+
+        if (NextIs("SCHEMA"))
+        {
+            return PrepareDropSchema(current);
+        }
+
+        Statement statement = ReadStatement();
+        return PrepareParsedStatement(current, statement);
+    }
+
+    private Prepared ParseAlterDispatch(SessionLocal current)
+    {
+        if (NextIs("VIEW"))
+        {
+            return PrepareAlterView(current);
+        }
+
+        if (NextIs("USER"))
+        {
+            throw new TODOException("Parser.parseAlterUser: AlterUser and users are not ported (D-004)");
+        }
+
+        if (NextIs("TABLE"))
+        {
+            return ParseAlterTable();
+        }
+
+        if (NextIs("INDEX"))
+        {
+            return PrepareAlterIndex(current);
+        }
+
+        if (NextIs("SCHEMA"))
+        {
+            return PrepareAlterSchema(current);
+        }
+
+        if (NextIs("TYPE"))
+        {
+            return PrepareAlterType(current);
+        }
+
+        if (NextIs("DOMAIN"))
+        {
+            return PrepareAlterDomain(current);
+        }
+
+        if (NextIs("SEQUENCE"))
+        {
+            return PrepareAlterSequence(current);
+        }
+
+        Statement statement = ReadStatement();
+        return PrepareParsedStatement(current, statement);
     }
 
     /// <summary>
@@ -2112,7 +2293,7 @@ public sealed partial class Parser
         }
 
         ExpectWord("AS");
-        Prepared prep = ParseOneStatement();
+        Prepared prep = ParsePrepared();
         Ddl.PrepareProcedure command = new(session);
         command.SetProcedureName(procedureName);
         command.SetPrepared(prep);
