@@ -16326,3 +16326,28 @@ cache, recompile lifecycle и public API не изменены.
 adapter-аллокаций при 100 параметрах. Полный Release-прогон
 `Category!=BlockedByPort`: 9036 passed, 33 skipped, 0 failed; финальная сборка без
 предупреждений.
+
+### Perf: NextResult использует head index вместо RemoveAt(0) (24 ноября 2026)
+
+`H2DataReader.NextResult` извлекал следующий контейнер через `remaining[0]` и
+`remaining.RemoveAt(0)`. Для пакета из S result sets это давало O(S²) сдвигов
+ссылок в `List<T>`. Добавлен `nextResultIndex`: извлечение теперь O(1), а общий
+проход по очереди O(S).
+
+Lazy execution сохранён: следующий statement по-прежнему выполняется только при
+`NextResult`; updates между result sets пропускаются с прежней семантикой
+`RecordsAffected`; ранний `Close` очищает очередь и не выполняет хвост.
+
+`NextResultQueueBench` (повторный baseline в текущих условиях):
+
+| Result sets | Было | Стало |
+|---:|---:|---:|
+| 10 | 20,09 µs | 15,49 µs |
+| 100 | 269,86 µs | 151,06 µs |
+| 1000 | 5,459 ms | 4,666 ms |
+
+Managed-аллокации не изменились: основная стоимость — parse/execute каждого
+statement, а не очередь. `H2NextResultQueueTests` проверяет 2000 упорядоченных
+result sets, lazy updates и ранний Close. Полный Release-прогон
+`Category!=BlockedByPort`: 9039 passed, 33 skipped, 0 failed; финальная сборка без
+предупреждений.

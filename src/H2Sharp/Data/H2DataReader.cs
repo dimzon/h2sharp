@@ -40,6 +40,8 @@ public sealed class H2DataReader : DbDataReader, IDbColumnSchemaGenerator
 
     private readonly List<Command.CommandContainer> remaining;
 
+    private int nextResultIndex;
+
     private readonly long maxrows;
 
     private readonly H2DataFormatOptions formats;
@@ -137,10 +139,9 @@ public sealed class H2DataReader : DbDataReader, IDbColumnSchemaGenerator
     public override bool NextResult()
     {
         ThrowIfClosed();
-        while (remaining.Count > 0)
+        while (nextResultIndex < remaining.Count)
         {
-            Command.CommandContainer next = remaining[0];
-            remaining.RemoveAt(0);
+            Command.CommandContainer next = remaining[nextResultIndex++];
             result?.Close();
             current = null;
             if (!next.IsQuery())
