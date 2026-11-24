@@ -103,7 +103,7 @@ public sealed class H2SharpException : System.Data.Common.DbException
     /// <param name="sql">the offending SQL statement, or null</param>
     /// <param name="cause">the underlying cause, or null</param>
     /// <param name="stackTrace">a recorded stack trace, or null</param>
-    internal H2SharpException(
+    public H2SharpException(
         string message,
         string sqlState,
         int h2ErrorCode,

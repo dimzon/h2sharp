@@ -1,5 +1,16 @@
 # MIGRATION STATUS — рабочая памятка
 
+### Публичный конструктор H2SharpException (2026-11-24)
+
+ADO.NET-фасад и тестовые fakes провайдера должны уметь создавать ошибку движка:
+`TestH2Connection` имитирует отказ открытия соединения. Раньше единственный конструктор
+`H2SharpException` был `internal` и с другой сигнатурой, из-за чего fake не компилировался.
+Конструктор стал публичным без изменения сигнатуры; `H2SharpExceptionConstructionTests`
+проверяет SQLSTATE, код, bucket, SQL и inner exception.
+
+* Проверено: H2Sharp.Data.Tests 820/820, остальные гейты движка без изменений.
+* EF-провайдер: зелёный гейт 9901/9942 на `net9.0`/`net10.0`; локальный пакет пересобран.
+
 ### Quoted keyword — это имя, а не ключевое слово (2026-11-24)
 
 `Parser.IsDirectQuery` решал, что `INSERT INTO T ("Values")` — это `INSERT INTO T (VALUES ...)`,
@@ -18,7 +29,7 @@ quoted имя, а порт сравнивал `AsIdentifier` без провер
   остаются красными по замыслу), Data 819/819, MvStore 300/300, Engine 9/9,
   Specs 983/983 (+25 skipped), Native 97/97 (+8 skipped).
 * EF-провайдер: `ValueConvertersEndToEndH2Test.Can_insert_and_read_back_with_value_converted_array`
-  открылся; зелёный гейт 9895/9936 на `net9.0`/`net10.0` после возвращения 29
+  открылся; зелёный гейт 9901/9942 на `net9.0`/`net10.0` после возвращения 29
   спецификационных наборов. Локальный пакет движка пересобран с этим исправлением.
 * Новых записей в `docs/APPROVED_DEVIATIONS.md` нет: это восстановленная семантика эталона.
 
