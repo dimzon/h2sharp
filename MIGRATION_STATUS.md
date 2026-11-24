@@ -16277,3 +16277,23 @@ D-054 (указание пользователя): `ValueVarchar` вычисля
 длинные строки и concurrent lazy hash. Targeted value/hash suites: 38/38.
 Полный Release-прогон `Category!=BlockedByPort`: 9032 passed, 33 skipped,
 0 failed; финальная сборка без предупреждений.
+
+### Native tests: cleanup каталога data после выхода testhost (24 ноября 2026)
+
+Эталонный `TestAll.afterTest()` удаляет `BASE_TEST_DIR` после suite. В xUnit 2.4
+нет assembly fixture, поэтому `TestBase` подписывается на
+`AppDomain.CurrentDomain.ProcessExit` и удаляет `./data` рекурсивно. Ошибки
+`IOException`/`UnauthorizedAccessException` не превращаются в падение testhost:
+следующий запуск начинает с `DeleteDb`.
+
+Также возвращён пропущенный при портировании `DeleteDb(name)` в
+`TestCachedQueryResults`: main connection теперь закрывается до cleanup, как в
+reference try-with-resources. `TestDb` отслеживает открытые file database paths и
+после `Dispose` data sources удаляет только файлы своего test instance; это
+безопасно при параллельных тестах и убирает остаток до выхода процесса.
+
+`TestDbCleanupTests.DisposeRemovesOnlyTheDatabaseFilesTrackedByThisTest` проверяет
+per-instance cleanup. Одиночный `TestAutoRecompile` и полный native suite после
+выхода testhost оставляют пустым каталог `data`. Полный native прогон:
+98 passed, 8 skipped, 0 failed. Пик места во время suite не меняется, но мусор
+после прогона удаляется.

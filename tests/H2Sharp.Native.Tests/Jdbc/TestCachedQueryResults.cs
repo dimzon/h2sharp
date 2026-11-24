@@ -28,14 +28,16 @@ public sealed class TestCachedQueryResults : TestDb
         DeleteDb(name);
         ConcurrentDictionary<int, byte> concurrentSet = [];
 
-        using DbConnection mainConn = GetConnection(name);
-        string createTableQuery = "CREATE TABLE IF NOT EXISTS Counter (id INT PRIMARY KEY, counter INT) "
-            + "AS SELECT * FROM (Values (1,0))";
-
-        using (DbCommand stmt = mainConn.CreateCommand())
+        using (DbConnection mainConn = GetConnection(name))
         {
-            stmt.CommandText = createTableQuery;
-            _ = stmt.ExecuteNonQuery();
+            string createTableQuery = "CREATE TABLE IF NOT EXISTS Counter (id INT PRIMARY KEY, counter INT) "
+                + "AS SELECT * FROM (Values (1,0))";
+
+            using (DbCommand stmt = mainConn.CreateCommand())
+            {
+                stmt.CommandText = createTableQuery;
+                _ = stmt.ExecuteNonQuery();
+            }
         }
 
         int threadsCount = 5;
@@ -92,6 +94,7 @@ public sealed class TestCachedQueryResults : TestDb
             }
         });
 
+        DeleteDb(name);
         AssertEquals(taskCount, concurrentSet.Count);
     }
 

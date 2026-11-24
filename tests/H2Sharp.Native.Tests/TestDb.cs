@@ -41,6 +41,9 @@ public abstract class TestDb : TestBase, IDisposable
 
     private readonly ConcurrentDictionary<string, H2DataSource> dataSources = new(StringComparer.Ordinal);
 
+    private readonly ConcurrentDictionary<string, byte> trackedDatabases = new(
+        OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
+
     /// <summary>
     /// Open a database connection in admin mode. The default user name and
     /// password is used.
@@ -214,6 +217,7 @@ public abstract class TestDb : TestBase, IDisposable
         _ = user;
         _ = password;
         string classic = ToClassicConnectionString(url);
+        TrackDatabase(classic);
         if (classic.IndexOf("OPEN_NEW=TRUE", StringComparison.OrdinalIgnoreCase) >= 0)
         {
             H2Connection raw = new(classic);
@@ -233,6 +237,7 @@ public abstract class TestDb : TestBase, IDisposable
     protected H2Connection CreateSharedConnection(string url)
     {
         string classic = ToClassicConnectionString(url);
+        TrackDatabase(classic);
         H2ConnectionStringBuilder builder = new(classic);
         string key = DataSourceKey(builder);
         H2DataSource dataSource = dataSources.GetOrAdd(key, _ =>
@@ -245,6 +250,15 @@ public abstract class TestDb : TestBase, IDisposable
                 })
                 .Build());
         return dataSource.CreateConnection(classic);
+    }
+
+    private void TrackDatabase(string classic)
+    {
+        H2ConnectionStringBuilder builder = new(classic);
+        if (builder.Storage == StorageKind.File)
+        {
+            _ = trackedDatabases.TryAdd(builder.DataSource, 0);
+        }
     }
 
     private static string DataSourceKey(H2ConnectionStringBuilder builder)
@@ -309,6 +323,17 @@ public abstract class TestDb : TestBase, IDisposable
         }
 
         dataSources.Clear();
+        foreach (string dataSource in trackedDatabases.Keys)
+        {
+            FilePath path = FilePath.Get(dataSource);
+            FilePath? parent = path.GetParent();
+            if (parent is not null)
+            {
+                DeleteDatabaseFiles(parent, path.GetName());
+            }
+        }
+
+        trackedDatabases.Clear();
     }
 
     protected static string ToClassicConnectionString(string url)
@@ -391,8 +416,18 @@ public abstract class TestDb : TestBase, IDisposable
     protected void DeleteDb(string dir, string name)
     {
         DisposeDataSources(name);
+        DeleteDatabaseFiles(FilePath.Get(dir), name);
+    }
+
+    private static void DeleteDatabaseFiles(FilePath dir, string name)
+    {
+        if (!dir.Exists())
+        {
+            return;
+        }
+
         string start = name + '.';
-        foreach (FilePath path in FilePath.Get(dir).NewDirectoryStream())
+        foreach (FilePath path in dir.NewDirectoryStream())
         {
             string f = path.ToString();
             bool ok = f.EndsWith(Constants.SuffixMvFile, StringComparison.Ordinal)

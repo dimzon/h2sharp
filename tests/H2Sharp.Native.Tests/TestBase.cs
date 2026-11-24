@@ -7,7 +7,8 @@
 // here that is H2Sharp.Native.Tests.AssertionError, because .NET has no such runtime type.
 // The runner methods (runTest, testFromMain) are what xUnit does instead and are not
 // ported; the temporary directory System.setProperty("java.io.tmpdir") is likewise
-// runner work, not test work.
+// runner work, not test work. The reference's TestAll.afterTest() removal of BASE_TEST_DIR
+// is attached to the .NET test host's ProcessExit event below.
 //
 // Modified (API): the reference helpers take java.sql.Statement and java.sql.ResultSet;
 // the port's provider surface is ADO.NET, so they take System.Data.Common.DbCommand and
@@ -48,6 +49,32 @@ public abstract class TestBase
     /// The base directory to write test databases.
     /// </summary>
     private static string baseDir = GetTestDir("");
+
+    static TestBase()
+    {
+        // H2's TestAll.afterTest() removes BASE_TEST_DIR after the suite. xUnit 2.4 has no
+        // assembly fixture, so the equivalent runs when the native test host process exits.
+        AppDomain.CurrentDomain.ProcessExit += static (_, _) => CleanupTestDirectory();
+    }
+
+    private static void CleanupTestDirectory()
+    {
+        try
+        {
+            if (Directory.Exists(BaseTestDir))
+            {
+                Directory.Delete(BaseTestDir, recursive: true);
+            }
+        }
+        catch (IOException)
+        {
+            // A failed test may still have an open file. The next run starts with DeleteDb.
+        }
+        catch (UnauthorizedAccessException)
+        {
+            // Cleanup must not turn an otherwise completed test run into a process-exit failure.
+        }
+    }
 
     /// <summary>
     /// The test configuration.
