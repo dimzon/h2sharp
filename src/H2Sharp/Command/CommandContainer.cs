@@ -30,6 +30,8 @@ namespace H2Sharp.Command;
 /// </summary>
 public class CommandContainer : Command
 {
+    private static readonly List<Parameter> EmptyParameters = [];
+
     private Prepared command;
 
     /// <summary>
@@ -90,6 +92,15 @@ public class CommandContainer : Command
         }
 
         return result;
+    }
+
+    /// <inheritdoc/>
+    internal override List<Parameter>? GetParameterList()
+    {
+        List<Parameter>? parameters = command.GetParameters();
+        return parameters is not null && parameters.Count > 0 && command.IsWithParamValues()
+            ? null
+            : parameters ?? EmptyParameters;
     }
 
     /// <inheritdoc/>

@@ -16297,3 +16297,32 @@ per-instance cleanup. Одиночный `TestAutoRecompile` и полный nat
 выхода testhost оставляют пустым каталог `data`. Полный native прогон:
 98 passed, 8 skipped, 0 failed. Пик места во время suite не меняется, но мусор
 после прогона удаляется.
+
+### Perf: внутренний bind использует живой список параметров (24 ноября 2026)
+
+Java wildcard generics позволяют `Command.getParameters()` вернуть живой
+`ArrayList<? extends ParameterInterface>` напрямую. C# generics invariant, поэтому
+публичный `CommandContainer.GetParameters()` сохраняет адаптерную копию
+`List<ParameterInterface>` — этот контракт закреплён тестами и не менялся.
+
+Добавлен internal `Command.GetParameterList()` как .NET-адаптер к живому
+`List<Parameter>`; `CommandContainer` возвращает его напрямую и скрывает inline
+parameters так же, как публичный метод. `Command.Reuse`, engine batch binding и
+`H2Command.PrepareEngines` переведены на этот список. Поэтому за выполнение больше
+не создаются две adapter-копии. Для `CommandList` и скрытых inline-параметров
+сохранён fallback через публичный адаптер: у них нет одного живого списка. Engine
+cache, recompile lifecycle и public API не изменены.
+
+`ParameterBindingBench`:
+
+| Параметров | Было | Стало | Allocated было → стало |
+|---:|---:|---:|---:|
+| 2 | 1,024 ns | 563 ns | 1,68 → 1,54 КБ |
+| 20 | 1,470 ns | 1,092 ns | 2,1 → 1,68 КБ |
+| 100 | 5,161 ns | 3,656 ns | 3,98 → 2,3 КБ |
+
+`ParameterBindingAllocationTests` проверяет identity живого списка, свежесть
+публичных адаптеров, fallback reset для `CommandList` и отсутствие
+adapter-аллокаций при 100 параметрах. Полный Release-прогон
+`Category!=BlockedByPort`: 9036 passed, 33 skipped, 0 failed; финальная сборка без
+предупреждений.

@@ -581,35 +581,38 @@ public sealed class H2Command : DbCommand
             CheckSessionContextCommands(containers);
         }
 
-        foreach (Expressions.ParameterInterface engineParameter in containers[0].GetParameters())
+        List<Expressions.Parameter>? engineParameters = containers[0].GetParameterList();
+        if (engineParameters is not null)
         {
-            Expressions.Parameter parameter = (Expressions.Parameter)engineParameter;
-            int index = parameter.GetIndex();
-            int sourceIndex = rewritePlan is not null && index >= 0 && index < rewritePlan.SourceIndexes.Length
-                ? rewritePlan.SourceIndexes[index]
-                : -1;
-            if (sourceIndex < 0)
+            foreach (Expressions.Parameter parameter in engineParameters)
             {
-                // No value was supplied for this parameter at all: leave it unset, as
-                // the reference does. Reading it fails with ParameterNotSet1, unless
-                // the statement never reads it (a plain EXPLAIN, a stored view query).
-                continue;
-            }
+                int index = parameter.GetIndex();
+                int sourceIndex = rewritePlan is not null && index >= 0 && index < rewritePlan.SourceIndexes.Length
+                    ? rewritePlan.SourceIndexes[index]
+                    : -1;
+                if (sourceIndex < 0)
+                {
+                    // No value was supplied for this parameter at all: leave it unset, as
+                    // the reference does. Reading it fails with ParameterNotSet1, unless
+                    // the statement never reads it (a plain EXPLAIN, a stored view query).
+                    continue;
+                }
 
-            H2Parameter source = (H2Parameter)parameters[sourceIndex];
-            object? value = source.Value;
-            if (value is null)
-            {
-                throw new InvalidOperationException(
-                    "Parameter '" + source.ParameterName + "' has no value;"
-                    + " use DBNull.Value for NULL");
-            }
+                H2Parameter source = (H2Parameter)parameters[sourceIndex];
+                object? value = source.Value;
+                if (value is null)
+                {
+                    throw new InvalidOperationException(
+                        "Parameter '" + source.ParameterName + "' has no value;"
+                        + " use DBNull.Value for NULL");
+                }
 
-            // The declared type of the parameter goes with the value: a TimeSpan declared as
-            // a time of day is TIME, and the same value without that declaration is an
-            // INTERVAL DAY TO SECOND.
-            parameter.SetValue(
-                H2ValueMapper.ToValue(value, source.DbType, current, current.GetDataHandler()), false);
+                // The declared type of the parameter goes with the value: a TimeSpan declared as
+                // a time of day is TIME, and the same value without that declaration is an
+                // INTERVAL DAY TO SECOND.
+                parameter.SetValue(
+                    H2ValueMapper.ToValue(value, source.DbType, current, current.GetDataHandler()), false);
+            }
         }
 
         return containers;

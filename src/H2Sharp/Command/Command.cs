@@ -96,6 +96,14 @@ public abstract class Command : CommandInterface
     public abstract List<ParameterInterface> GetParameters();
 
     /// <summary>
+    /// The live prepared parameter list for internal binding. Java's wildcard generics let the
+    /// reference return this list directly; C# invariance requires the public interface-list
+    /// adapter above, but reuse, batch and ADO binding only enumerate and can use the live list.
+    /// </summary>
+    /// <returns>the live list, or null when this command has no bindable parameters</returns>
+    internal virtual List<Parameter>? GetParameterList() => null;
+
+    /// <summary>
     /// Check if this command is read only.
     /// </summary>
     /// <returns>true if it is</returns>
@@ -375,12 +383,23 @@ public abstract class Command : CommandInterface
             for (int i = 0; i < size; i++)
             {
                 Value?[] set = batchParameters[i];
-                List<ParameterInterface>? parameters = GetParameters();
+                List<Parameter>? parameters = GetParameterList();
                 if (parameters is not null)
                 {
                     for (int j = 0; j < set.Length; j++)
                     {
                         parameters[j].SetValue(set[j] ?? ValueNull.Instance, closeOld: true);
+                    }
+                }
+                else
+                {
+                    List<ParameterInterface>? adapter = GetParameters();
+                    if (adapter is not null)
+                    {
+                        for (int j = 0; j < set.Length; j++)
+                        {
+                            adapter[j].SetValue(set[j] ?? ValueNull.Instance, closeOld: true);
+                        }
                     }
                 }
 
@@ -482,9 +501,21 @@ public abstract class Command : CommandInterface
     public void Reuse()
     {
         canReuse = false;
-        foreach (ParameterInterface param in GetParameters())
+        List<Parameter>? parameters = GetParameterList();
+        if (parameters is not null)
         {
-            param.SetValue(null!, true);
+            foreach (Parameter param in parameters)
+            {
+                param.SetValue(null!, true);
+            }
+        }
+        else
+        {
+            // CommandList and hidden inline-parameter containers have no single live list.
+            foreach (ParameterInterface param in GetParameters())
+            {
+                param.SetValue(null!, true);
+            }
         }
     }
 
