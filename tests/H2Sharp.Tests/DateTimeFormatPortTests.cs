@@ -2,8 +2,8 @@
  * Copyright 2026 H2Sharp contributors.
  * Licensed under the MPL 2.0 or the EPL 1.0 (see LICENSE-H2.txt).
  *
- * FORMATDATETIME and PARSEDATETIME with .NET format patterns — the approved decision for
- * date-time formatting (see AGENTS.md, TO_CHAR/REGEXP area), so there is no common part with
+ * FORMATDATETIME and PARSEDATETIME with .NET format patterns — the decision approved in D-052
+ * (and documented like the .NET regex syntax in D-001/D-019), so there is no common part with
  * the reference to compare and the tests pin the .NET behavior: patterns, the locale and
  * timeZone arguments, and the refusals.
  */

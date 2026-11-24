@@ -825,3 +825,30 @@ Close указывал на существующий пустой layout, а н�
 
 Регрессия: `RollbackToZeroTests` (`RollbackToZeroEmptiesTheStoreAndKeepsWriting`,
 `CloseRightAfterRollbackToZeroReopensEmpty`).
+
+### D-052. `FORMATDATETIME`/`PARSEDATETIME` — .NET-шаблоны, без перевода java.time
+
+Указание пользователя (2026-11-24): не переводить `FORMATDATETIME` и
+`PARSEDATETIME` на `java.time.DateTimeFormatter`; расхождение принимается на
+уровне движка так же, как .NET-синтаксис regex в D-001/D-019.
+
+Эталон H2 2.5 разбирает шаблон как java-шаблон (`yyyy-MM-dd`,
+`SSSSSSSSS`, `XXX`, …). Порт передаёт шаблон в стандартные
+`DateTime.ToString`/`DateTime.ParseExact` и тем самым принимает .NET custom
+format strings. Java-only поля не переводятся: они получают .NET-поведение
+(литерал или ошибка разбора), а не подменяются молча. Locale и timeZone
+аргументы сохраняют H2-смысл: `LOCALE` выбирает культуру, `TIME ZONE` —
+`TimeZoneInfo` для сдвига timestamp with time zone.
+
+Следствия:
+
+* провайдер EF Core для `DateTimeOffset.DateTime`/`.UtcDateTime` пишет
+  `yyyy-MM-dd HH:mm:ss.FFFFFFF` — это H2Sharp-шаблон, а не H2 2.5;
+* SQL с `SSSSSSSSS` (java-форма) порт не обязан понимать; `DateTimeFormatPortTests`
+  закрепляет .NET-поведение, а не общий с JVM результат;
+* перевод шаблонов, собственный parser java-полей и Match-подобная эмуляция
+  не вводятся без отдельного указания пользователя.
+
+Отдельно: `TO_CHAR` для date-time в текущем порте идёт через тот же
+.NET-форматер; это не расширяет данное решение на Oracle-модель `TO_CHAR`,
+которая требует отдельного разбора и в этой записи не утверждается.

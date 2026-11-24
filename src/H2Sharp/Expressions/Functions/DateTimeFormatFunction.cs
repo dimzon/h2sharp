@@ -6,9 +6,10 @@
  * Copyright 2026 H2Sharp contributors.
  * Licensed under the MPL 2.0 or the EPL 1.0 (see LICENSE-H2.txt).
  *
- * .NET's DateTime format strings are used for the pattern. The common H2
- * patterns are the same; unsupported Java-only fields surface as a parse or
- * format error rather than being silently translated.
+ * .NET's DateTime format strings are used for the pattern. The decision is
+ * recorded in D-052: common H2 patterns are the same, while Java-only fields
+ * get .NET behavior rather than being translated. Locale and time zone keep
+ * their H2 meaning.
  */
 using System;
 using System.Globalization;
