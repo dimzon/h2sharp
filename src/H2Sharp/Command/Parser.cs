@@ -1239,6 +1239,7 @@ public sealed partial class Parser
 
     private bool IsWordAt(int index, string word)
         => index < tokens.Count
+            && !tokens[index].IsQuoted
             && tokens[index].AsIdentifier is string name
             && name.Equals(word, StringComparison.OrdinalIgnoreCase);
 
@@ -2812,27 +2813,20 @@ public sealed partial class Parser
     /// <returns>true when the token starts a query</returns>
     private bool IsDirectQuery(int offset)
     {
-        // The statement words are identifiers in this port, so the words are compared by
-        // their text and not by a token kind.
-        string? name = tokens[offset].AsIdentifier;
-        if (name is null)
+        // Reference isDirectQuery switches on the token type. The text cannot stand in for it:
+        // a quoted name keeps its spelling, so "Values" would read as the VALUES keyword and
+        // INSERT INTO T ("Values") would be taken for INSERT INTO T (VALUES ...).
+        switch (tokens[offset].TokenType)
         {
-            return false;
+            case ParserUtil.Select:
+            case ParserUtil.Values:
+            case ParserUtil.With:
+                return true;
+            case ParserUtil.Table:
+                return tokens[offset + 1].TokenType != Token.OpenParen;
+            default:
+                return false;
         }
-
-        if (name.Equals("SELECT", StringComparison.OrdinalIgnoreCase)
-            || name.Equals("VALUES", StringComparison.OrdinalIgnoreCase)
-            || name.Equals("WITH", StringComparison.OrdinalIgnoreCase))
-        {
-            return true;
-        }
-
-        if (name.Equals("TABLE", StringComparison.OrdinalIgnoreCase))
-        {
-            return tokens[offset + 1].TokenType != Token.OpenParen;
-        }
-
-        return false;
     }
 
     /// <summary>
@@ -9878,7 +9872,9 @@ public sealed partial class Parser
     /// </summary>
     private bool IsWord(string word, bool consume = true, bool addExpected = true)
     {
-        string? name = Current.AsIdentifier;
+        // Reference testToken refuses a quoted name: "VALUES" is the keyword, "Values" is
+        // just an identifier that happens to spell it.
+        string? name = Current.IsQuoted ? null : Current.AsIdentifier;
         if (name is null || !name.Equals(word, StringComparison.OrdinalIgnoreCase))
         {
             if (consume && addExpected)

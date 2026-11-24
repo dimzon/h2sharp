@@ -117,6 +117,25 @@ public sealed class FreshIssuesOracleTests
         ]);
     }
 
+    [JavaOracleFact]
+    public void QuotedKeywordColumnNameIsNotTheValuesQuery()
+    {
+        // A quoted "Values" is an identifier, not the VALUES keyword. INSERT INTO T ("Values")
+        // must read a column list; the parenthesized query form INSERT INTO T (VALUES (...))
+        // must still be recognised when the word is not quoted.
+        Compare([
+            "CREATE TABLE T(\"Values\" INT, ID INT)",
+            "INSERT INTO T(\"Values\", ID) VALUES (1, 10)",
+            "INSERT INTO T(ID, \"Values\") VALUES (2, 20)",
+            "INSERT INTO T (VALUES (3, 30))",
+            "SELECT \"Values\", ID FROM T ORDER BY ID",
+            "SELECT ID FROM T WHERE \"Values\" = 20 ORDER BY ID",
+            "SELECT COUNT(*) FROM T WHERE \"Values\" IN (SELECT \"Values\" FROM T WHERE ID = 10)",
+            // A quoted word is not the clause keyword either: this is a syntax error.
+            "SELECT 1 UNION \"ALL\" SELECT 2",
+        ]);
+    }
+
     internal static void Compare(string[] statements)
     {
         string databaseName = "fresh_issues_" + Guid.NewGuid().ToString("N");

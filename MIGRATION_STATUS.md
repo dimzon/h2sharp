@@ -1,5 +1,27 @@
 # MIGRATION STATUS — рабочая памятка
 
+### Quoted keyword — это имя, а не ключевое слово (2026-11-24)
+
+`Parser.IsDirectQuery` решал, что `INSERT INTO T ("Values")` — это `INSERT INTO T (VALUES ...)`,
+потому что сравнивал текст токена: quoted `"Values"` совпадал с `VALUES` без учёта регистра.
+Эталон (`Parser.isDirectQuery`) смотрит на тип токена; у `IdentifierToken` он `IDENTIFIER`,
+поэтому quoted слово ключевым не становится. Порт теперь делает то же.
+
+Тот же принцип в `Parser.IsWord`/`IsWordAt`: эталонный `ParserBase.testToken` отвергает
+quoted имя, а порт сравнивал `AsIdentifier` без проверки `IsQuoted` (`ReadIfWords` уже был
+исправлен раньше). Поэтому `SELECT 1 UNION "ALL" SELECT 2` — syntax error, как в эталоне.
+
+* Оракул: `FreshIssuesOracleTests.QuotedKeywordColumnNameIsNotTheValuesQuery` —
+  `INSERT INTO T("Values", ID)`, `INSERT INTO T (VALUES (3, 30))`, выборка по `"Values"`
+  и отказ quoted-ключевого слова в `UNION`.
+* Проверено: H2Sharp.Tests 6787/6787 (`Category!=BlockedByPort`; два BlockedByPort-теста
+  остаются красными по замыслу), Data 819/819, MvStore 300/300, Engine 9/9,
+  Specs 983/983 (+25 skipped), Native 97/97 (+8 skipped).
+* EF-провайдер: `ValueConvertersEndToEndH2Test.Can_insert_and_read_back_with_value_converted_array`
+  открылся; зелёный гейт 7166/7191 на `net9.0`/`net10.0`. Локальный пакет движка
+  пересобран с этим исправлением.
+* Новых записей в `docs/APPROVED_DEVIATIONS.md` нет: это восстановленная семантика эталона.
+
 ### Ambient-транзакции: сессия принадлежит enlistment'у (2026-11-24)
 
 Закрыт последний кластер EF-провайдера вокруг `System.Transactions`. Раньше
