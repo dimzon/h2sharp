@@ -399,6 +399,9 @@ public abstract class RandomAccessStore : FileStore<Chunk>
         // end of the used space is not necessarily the end of the file
         bool storeAtEndOfFile = filePos + image.Length >= Size();
         bool shouldWriteStoreHeader = ShouldWriteStoreHeader(chunk, storeAtEndOfFile);
+        // shouldWriteStoreHeader() must see the previous chunk, but writeStoreHeader()
+        // must reference the chunk just written; update lastChunk here, not after return
+        lastChunk = chunk;
         if (shouldWriteStoreHeader)
         {
             WriteStoreHeader();

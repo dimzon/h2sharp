@@ -202,7 +202,7 @@ public class BinaryOperation : Operation2
 
         if (left.IsConstant() && right.IsConstant())
         {
-            return ValueExpression.Get(GetValue(session));
+            return TypedValueExpression.GetTypedIfNull(GetValue(session), type!);
         }
 
         return this;

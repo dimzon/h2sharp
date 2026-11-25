@@ -27,6 +27,9 @@ public abstract class PredicateWithSubquery : Condition
     protected PredicateWithSubquery(Query query) => this.query = query;
 
     /// <inheritdoc/>
+    public override bool NeedParentheses() => true;
+
+    /// <inheritdoc/>
     public override void MapColumns(ColumnResolver resolver, int level, int state)
         => query.MapColumns(resolver, level + 1, true);
 

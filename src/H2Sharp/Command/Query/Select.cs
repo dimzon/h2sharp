@@ -1145,7 +1145,10 @@ public sealed class Select : Query
         {
             top.Visit(f =>
             {
-                if (f != top && f.GetTable().GetTableType() == Table.VIEW)
+                // Upstream 1ee3a2ad: a joined derived table has no TableType, so the VIEW
+                // check alone left lazy execution on and re-evaluated it for every outer row.
+                Table table = f.GetTable();
+                if (f != top && (table.GetTableType() == Table.VIEW || table is DerivedTable))
                 {
                     if (f.GetIndex() is Indexes.QueryExpressionIndex index)
                         index.GetQuery().SetNeverLazy(true);

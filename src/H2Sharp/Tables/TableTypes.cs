@@ -485,9 +485,14 @@ public class IndexCursor : H2Sharp.Indexes.Cursor
                     {
                         if (CanUseIndexForIn(columns!))
                         {
-                            inColumn = columns;
-                            inList = condition.GetCurrentValueList(s, BuildSortTypes(columns!));
-                            inListIndex = 0;
+                            Value?[]? list = condition.GetCurrentValueList(s, BuildSortTypes(columns!));
+                            if (list is not null)
+                            {
+                                inColumn = columns;
+                                inList = list;
+                                inListIndex = 0;
+                                start = table?.GetTemplateRow();
+                            }
                         }
                     }
 
@@ -506,9 +511,15 @@ public class IndexCursor : H2Sharp.Indexes.Cursor
                     {
                         if (column is not null && CanUseIndexForIn(column))
                         {
-                            inColumn = column;
-                            inList = condition.GetCurrentValueList(s, BuildSortTypes([column]));
+                            Value?[]? list = condition.GetCurrentValueList(s, BuildSortTypes([column]));
+                            if (list is null)
+                            {
+                                return;
+                            }
+
+                            inList = list;
                             inListIndex = 0;
+                            inColumn = column;
                         }
                     }
 
@@ -518,14 +529,20 @@ public class IndexCursor : H2Sharp.Indexes.Cursor
                     {
                         if (column is not null && CanUseIndexForIn(column))
                         {
-                            inColumn = column;
                             inResult = condition.GetCurrentResult(session!, BuildSortTypes([column]));
+                            inColumn = column;
                         }
                     }
 
                     break;
                 default:
                     Values.Value? v = condition.GetCurrentValue(s);
+                    if (!H2Sharp.Indexes.IndexCondition.IsSafeValue(column!, v!))
+                    {
+                        // Not usable for this lookup; the condition is still checked for each row.
+                        break;
+                    }
+
                     bool isStart = condition.IsStart();
                     bool isEnd = condition.IsEnd();
                     bool isIntersects = condition.IsSpatialIntersects();
@@ -957,6 +974,7 @@ public class IndexCursor : H2Sharp.Indexes.Cursor
     {
         ArgumentNullException.ThrowIfNull(s);
         ArgumentNullException.ThrowIfNull(indexConditions);
+        cursor = null;
         Prepare(s, indexConditions);
         if (inColumn is not null)
         {

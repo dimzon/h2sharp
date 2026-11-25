@@ -16397,3 +16397,208 @@ non-consuming `IsToken`, который в detailed pass добавляет expe
 Registry gates: 107/107; provider registry gates: 34/34; parser/prepare gates:
 280/280. Новые dispatch/EXPLAIN тесты: 12/12. Полный Oracle solution прогон
 выполняется.
+
+### Upstream TEST FIRST: baseline и потребление statement separators (25 ноября 2026)
+
+Начат перенос исправлений H2 после пина `27c51709` по утверждённому циклу
+RED → GREEN → TEST → COVERAGE. Все прогоны переведены на строго последовательный
+режим (`MaxCpuCount=1`, xUnit collections/threads = 1), чтобы не создавать
+пиковую нагрузку на ноутбук.
+
+Baseline рабочего дерева сохранён в `artifacts/upstream-port/baseline-54f23ff`:
+HEAD, ветки, статусы, binary diff и SHA-256 двух незакоммиченных parser-файлов,
+SHA-256 эталонного jar, TRX по наборам. Четыре новых fact-а dirty
+`ParserDispatchCoreTests` зелёные (весь класс 10/10).
+
+При полном baseline обнаружен дефект `Parser.PrepareCommand`: после statement
+не потреблялся `;`. `ParsePrepared()` возвращал `NoOperation` для separator без
+сдвига позиции, следующий цикл добавлял тот же no-op бесконечно и рос до OOM.
+Красный reproducible case — существующий
+`H2OrderParameterTests.BatchUsesEachStatementsTokensAndKeepsParameterPositions`
+и Data part-1 (`OutOfMemoryException` в `Parser.ParsePrepared`).
+
+Исправление перенесено 1:1 из `Parser.prepareCommand`: после добавления
+подготовленного statement цикл потребляет все `Token.Semicolon` через `Read()`.
+Добавлен новый регрессионный файл `H2BatchSeparatorTests` на повторные и
+замыкающие separators. GREEN: `H2OrderParameterTests` + новый класс — 4/4.
+
+Последовательный baseline после фикса:
+
+| Набор | Passed | Failed | Skipped |
+|---|---:|---:|---:|
+| MvStore | 300 | 0 | 0 |
+| Data | 844 | 0 | 0 |
+| Engine | 9 | 0 | 0 |
+| SQL Specs | 983 | 0 | 25 |
+| Native | 98 | 0 | 8 |
+| Core | 6800 | 20 | 0 |
+
+Все 20 Core-падений — исходные дефекты dirty dispatch в script-conformance:
+`other/help.sql` (D-027) и `ddl/createAlias.sql` (D-037), по 9 mode-sweep случаев
+и два adapted-script случая. Утверждённые отклонения не отменяются, protected
+тесты не меняются и generic fallback не возвращается. Этот список зафиксирован
+как baseline для сравнения по именам; новые порты не должны добавлять к нему
+падений.
+
+Debug coverage снят заново в `artifacts/TestResults/upstream-s000-baseline-fix`
+пятью последовательными наборами одной сборки: **85481/90643 строк (94.31%)**,
+**35224/38824 ветвей (90.73%)**. Отчёты разных сборок не смешиваются.
+
+Provider baseline сохранён по отдельным TRX на каждый проект/framework:
+Model 325/325 (net9/net10), Functional 10925 passed + 85 skipped (net9/net10),
+Unit 151/151 (net9/net10). Blocked-набор — прежние пять падений. Отдельный
+`H2Sharp.EntityFrameworkCore.NodaTime.FunctionalTests` не компилируется из-за
+исходных `H2Range<>`/fixture-расхождений; в основной provider gate он не входит.
+
+### Upstream TEST FIRST: отдельный oracle и MVStore slice 1 (25 ноября 2026)
+
+Добавлен `reference/H2_UPSTREAM_AUDIT_COMMIT.txt` с проверенным
+`1a1ca49da6ee10ed0502da0eeba0a18649f0e13e` и новый
+`UpstreamJavaOracleFact/TheoryAttribute`. Атрибут работает только с checkout
+этого точного commit; на основном пине тест явно skip-ится. В CI добавлен
+отдельный `upstream-conformance` job, который собирает этот jar и запускает
+trait `UpstreamOracle=true`. Основной `reference/H2_COMMIT.txt` и frozen docs
+не изменены. Infrastructure test `SELECT 42` прошёл против upstream jar.
+
+MVStore slice 1 переносит `c02e1ec9` + `c1c67c62`:
+
+* `RandomAccessStore.WriteChunk` обновляет `lastChunk` после чтения предыдущего
+  значения в `ShouldWriteStoreHeader`, но до записи нового store header.
+  Присваивание в `FileStore.StoreBuffer` сохранено, как в эталоне, для подклассов.
+* `MVStore.Sync()` идёт через `ExecuteFilestoreOperation`, поэтому ждёт очередей
+  serialization/save перед физическим flush.
+
+Новые deterministic regression tests находятся в
+`MvStoreP0FileRegressionTests`. RED проверен повторно после снятия исходных
+правок: header версии 20 вместо закоммиченной 21; `Sync()` завершался при
+заблокированной chunk write. GREEN: 2/2. Полный MVStore-набор: 302/302.
+
+Focused Debug coverage `artifacts/TestResults/upstream-s001`: MVStore 12429/16331
+строк; новые строки в `RandomAccessStore.WriteChunk` и `MVStore.Sync` покрыты.
+Полный merged-пересъём выполняется на границе MVStore-фазы.
+
+### Upstream TEST FIRST: MVStore/transaction slices 2–8 (25 ноября 2026)
+
+Порты и deterministic RED → GREEN проверки:
+
+* `43ba48fa` + `70831ecb`: close сначала синхронизирует новые chunks, затем
+  прекращает retention и удаляет dead chunks; устаревший close assert удалён.
+  Регрессия `CloseSyncsRetainedChunksBeforeReusingTheirSpace` падала на
+  переиспользовании пространства chunk 1 до первого sync.
+* `ea19aa42`: retention dead chunk считается от `Chunk.Unused`, а не `Time`.
+  Тест `UnusedChunkRetentionStartsWhenItBecomesUnused` детерминированно меняет
+  оба времени без sleep и проверяет сохранение/последующее удаление chunk.
+* `1729a22e`: `StoreIt` после `OnVersionChange` регистрирует `TxCounter` новой
+  версии и передаёт его в serialization task; counter освобождается сразу после
+  `SerializeToBuffer`. Тест блокирует serialization версии 2 и ставит commit 3
+  в очередь: RED показывал tracker 3 вместо 2, GREEN — 2.
+* `bd2b0219`: transaction регистрирует version usage при создании и освобождает
+  snapshot в `CloseIt`. Idle transaction без `MarkStatementStart` удерживает
+  версию до rollback; recovery-конструктор получает `null`.
+* `e7e7a3ff`: добавлен generation-based `rollbackCounter`/`lastRollback`.
+  Savepoint rollback во время ожидания будит waiter, старый rollback flag — нет.
+  Пять тестов покрывают lock timeout и четыре комбинации release/non-release.
+* `df0c4ea8`: deadlock victim переводится в `ROLLING_BACK` атомарным CAS только
+  из `OPEN`; waiter уведомляется лишь при успешном переходе. Contract-тест
+  проверяет closed → false и open → true. Scheduler race без неэталонного seam
+  детерминированно не воспроизводился и отдельно не заявляется.
+
+`volatile long` из Java заменён на `long` + `Volatile.Read/Write`: C# запрещает
+`volatile` для 64-битных типов. Поведение и порядок публикации сохранены.
+
+Slice 4 (`b9eebed9`, incomplete chunk metadata) **отложен**. Перенос меняет
+наблюдаемый `MVStoreTool.Info` chunk count с 7 на 8; C# и Java считают одинаково,
+но protected `TestMVStoreToolCoverage.InfoListsEveryChunkButTheLast` ожидает 7.
+По `REGRESSION_TEST_PROTOCOL.md` тест не изменён. Исходная правка откатана,
+RED-тест сохранён как `BlockedByPort` с точной причиной; возврат slice возможен
+после отдельной визы на ожидание `Chunk count: 8`.
+
+Полная граница MVStore-фазы, строго последовательно:
+
+| Набор | Passed | Failed | Skipped |
+|---|---:|---:|---:|
+| MvStore | 315 | 0 | 0 |
+| Data | 844 | 0 | 0 |
+| Engine | 9 | 0 | 0 |
+| SQL Specs | 983 | 0 | 25 |
+| Native | 98 | 0 | 8 |
+| Core | 6800 | 20 | 1 |
+
+Core TRX сравнён с baseline по именам: удалённых тестов нет, `Passed → Failed`
+нет, `Failed → Passed` нет; те же 20 `HELP`/`CREATE ALIAS` дефектов. Новый
+upstream-oracle infrastructure test на основном пине корректно skipped.
+
+Debug coverage границы фазы обновлён в
+`artifacts/TestResults/upstream-s008-mvstore-phase-refreshed`: **85525/90683
+строк (94.3121%)**, **35244/38836 ветвей (90.75%)**. Baseline — 94.3051% /
+90.73%; строковый показатель вырос на +0.0069 п.п. MVStore-only отчёт обновлён
+после добавления трёх coverage-тестов; hash `H2Sharp.dll` совпал с остальными
+четырьмя отчётами, поэтому отчёты одной сборки объединены законно.
+
+### Upstream TEST FIRST: query-срезы и финальная проверка (25 ноября 2026)
+
+Перенесены с RED → GREEN и проверены против upstream JVM:
+
+* `f345881e`: parenthesized query term получил отдельный parameter scope,
+  поэтому FETCH/OFFSET/ORDER BY-параметры invalidates result reuse.
+* `d2f7ca35`: CTE сохраняет `originalParameters`; `GetWithSubquery` и
+  `UseCteParameter` восстанавливают их при повторном разборе query SQL.
+* `b765a65b`: `IndexCondition.IsSafeValue` отключает index lookup для runtime-типа
+  с другой ordering, сохраняя row filter. Проверены `=`, `IN`, `= ANY(array)`,
+  range и compound IN.
+* `5fbf047a`: `IndexCursor.Find` сбрасывает старый cursor до `Prepare`.
+* `919de70d`: `PredicateWithSubquery.NeedParentheses()` предотвращает потерю
+  корректной скобки в рекурсивном derived-table SQL.
+* `aec6cf00`: `MVSortedTempResult` добавляет sequence key для non-DISTINCT
+  results с нетотальным порядком; original representations выживают при spill.
+  Для синтетического `LocalResult` с пустым expression list row factory не
+  подключается — это C#-адаптация тестового API, не изменение semantics.
+* `e9bfa13e`: подтверждено зелёным guard'ом, source не менялся.
+* `1ee3a2ad`: `DisableLazyForJoinSubqueries` теперь снимает lazy-режим и с
+  derived table. RED-тест считает вызовы детерминированного UDF: до правки
+  lazy-вариант вызывал функцию 255000 раз против 2550 без lazy, после правки —
+  одинаково.
+* `2f377531`: `MetaIndex` получил флаг `lookup` и эталонную цену
+  `10 * ROW_COUNT_APPROXIMATION - 1` для индекса, чей генератор обходит все
+  объекты. Портовый `INFORMATION_SCHEMA` использует собственный scan index с
+  ценой 1, поэтому описанный upstream-дефект 70× на нём недостижим; изменение
+  применено к MetaIndex-based метатаблицам.
+
+`2ddc82f9` (GROUP BY FROM-column before alias) **не портируется по решению
+пользователя**: поведение с двумя строками для
+`SELECT 0 AS X FROM SYSTEM_RANGE(1, 2) D GROUP BY X` признано нежелательным.
+Новый `BlockedByPort`-тест удалён, защищённое ожидание `GroupByAliasOracleTests`
+осталось без изменения; источник GROUP BY в порте не менялся.
+
+`dc10eaf0` (CASE typed NULL) **отложен**. Upstream меняет protected script
+expectation: `CASE WHEN NOT(false IN(null))` теперь пишет в script-ожидании
+заголовок колонки `UNKNOWN` вместо `NULL` (ячейка результата по-прежнему SQL
+`NULL`; проверено на обоих jar: `UNKNOWN IS NULL = TRUE`). Implementation
+CASE-части откачена. Возврат требует отдельной визы на обновление ожидания.
+
+Финальный engine gate, строго последовательно:
+
+| Набор | Passed | Failed | Skipped |
+|---|---:|---:|---:|
+| MvStore | 315 | 0 | 0 |
+| Data | 844 | 0 | 0 |
+| Engine | 9 | 0 | 0 |
+| SQL Specs | 983 | 0 | 25 |
+| Native | 98 | 0 | 8 |
+| Core | 6810 | 20 | 9 |
+
+TRX сравнён с baseline по именам: 19 новых тестов, удалений нет, `Passed → Failed`
+нет, 20 исходных `HELP`/`CREATE ALIAS` дефектов без изменения причины.
+
+Provider gate повторён против локального движка через реализованный
+`-p:H2SharpProject=...`: Model 325/325, Functional 10925/10925, Unit 151/151
+на net9 и net10; blocked-набор — прежние пять падений.
+
+D-048 commentary актуализирован: upstream `f5c4ca73` исправил тот же
+ROW→ROW cast defect, поведение порта сохраняется.
+
+Финальный merged Debug coverage (`artifacts/TestResults/upstream-s-final`, пять
+наборов одной сборки): **85636/90796 строк (94.3169%)**, **35304/38892 ветвей
+(90.7745%)**. Против baseline: строк +0.0118 п.п., ветвей +0.0471 п.п.
+Ненулевой exit coverage-прогона вызван только 20 уже зафиксированными
+`HELP`/`CREATE ALIAS` падениями Core; отчёт coverage после них создан полностью.

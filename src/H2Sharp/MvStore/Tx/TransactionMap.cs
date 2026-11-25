@@ -368,9 +368,12 @@ public sealed class TransactionMap<K, V> : ITransactionMap
         Transaction? blockingTransaction;
         VersionedValue<object>? result;
         string? mapName = null;
+        long rollbackCount;
         do
         {
             Debug.Assert(transaction.GetBlockerId() == 0);
+            // Must be read before the blocked entry.
+            rollbackCount = transaction.Store.rollbackCounter.Get();
             K k = (K)key!;
             // second parameter (value) is not really used,
             // since TxDecisionMaker has it embedded
@@ -394,7 +397,8 @@ public sealed class TransactionMap<K, V> : ITransactionMap
             }
 
             mapName ??= map.GetName();
-        } while (timeoutMillis != 0 && transaction.WaitFor(blockingTransaction, mapName, key, timeoutMillis));
+        } while (timeoutMillis != 0
+            && transaction.WaitFor(blockingTransaction, mapName, key, timeoutMillis, rollbackCount));
 
         throw DataUtils.NewMvStoreException(DataUtils.ErrorTransactionLocked,
                 "Map entry <{0}> with key <{1}> and value {2} is locked by tx {3} and can not be updated by tx {4}"

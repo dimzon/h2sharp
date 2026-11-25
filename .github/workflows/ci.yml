@@ -154,3 +154,57 @@ jobs:
         with:
           name: conformance-results
           path: artifacts/conformance
+
+  upstream-conformance:
+    name: Differential conformance vs audited upstream H2
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: false
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: global.json
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '25.0.4+7.0.LTS'
+
+      # This is a second, explicitly pinned oracle for fixes merged after the primary
+      # reference. It does not replace reference/H2_COMMIT.txt or the frozen HTML docs.
+      - name: Checkout audited upstream H2
+        run: |
+          set -euo pipefail
+          test -f reference/H2_UPSTREAM_AUDIT_COMMIT.txt
+          rev="$(tr -d '[:space:]' < reference/H2_UPSTREAM_AUDIT_COMMIT.txt)"
+          git clone -q https://github.com/h2database/h2database.git artifacts/reference-upstream
+          git -C artifacts/reference-upstream fetch -q --depth 1 origin "$rev"
+          git -C artifacts/reference-upstream checkout -q FETCH_HEAD
+          echo "upstream oracle pinned at $rev"
+
+      - name: Build audited upstream H2 jar
+        working-directory: artifacts/reference-upstream/h2
+        run: mvn -B -q -DskipTests package
+
+      - name: Restore
+        run: dotnet restore H2Sharp.sln
+
+      - name: Upstream conformance tests
+        env:
+          H2SHARP_REQUIRE_ORACLE: '1'
+          H2SHARP_REFERENCE_ROOT: ${{ github.workspace }}/artifacts/reference-upstream
+        run: >
+          dotnet test tests/H2Sharp.Tests/H2Sharp.Tests.csproj
+          --configuration Release
+          --filter "UpstreamOracle=true&Category!=BlockedByPort"
+          --logger "trx;LogFileName=upstream-conformance.trx"
+          --results-directory artifacts/upstream-conformance
+
+      - name: Upload upstream conformance results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: upstream-conformance-results
+          path: artifacts/upstream-conformance

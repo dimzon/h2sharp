@@ -730,6 +730,14 @@ public sealed partial class Parser
             }
 
             prepared.Add(next);
+
+            // Reference prepareCommand: consume the separators before looking for the next
+            // statement. ParsePrepared returns a no-op for a semicolon without reading it, so
+            // leaving it here would parse the same separator forever.
+            while (parser.CurrentType == Token.Semicolon)
+            {
+                parser.Read();
+            }
         }
 
         if (prepared.Count == 0)
@@ -909,18 +917,18 @@ public sealed partial class Parser
                     switch (Current.AsIdentifier![0] & 0xFFDF)
                     {
                         case 'A':
-                            if (IsWord("ALTER", consume: false))
+                            if (IsToken("ALTER"))
                             {
                                 prepared = ParseAlterDispatch(current);
                             }
-                            else if (IsWord("ANALYZE", consume: false))
+                            else if (IsToken("ANALYZE"))
                             {
                                 prepared = PrepareAnalyze(current);
                             }
                             break;
 
                         case 'B':
-                            if (IsWord("BACKUP", consume: false))
+                            if (IsToken("BACKUP"))
                             {
                                 Read();
                                 ExpectWord("TO");
@@ -945,7 +953,7 @@ public sealed partial class Parser
                             {
                                 prepared = ParseCommit();
                             }
-                            else if (IsWord("CREATE", consume: false))
+                            else if (IsToken("CREATE"))
                             {
                                 prepared = ParseCreateDispatch(current);
                             }
@@ -953,25 +961,25 @@ public sealed partial class Parser
                             {
                                 prepared = ParseCall();
                             }
-                            else if (IsWord("CHECKPOINT", consume: false))
+                            else if (IsToken("CHECKPOINT"))
                             {
                                 Read();
                                 int type = IsWord("SYNC") ? CommandInterface.CheckpointSync : CommandInterface.Checkpoint;
                                 prepared = new Dml.TransactionCommand(current, type);
                             }
-                            else if (IsWord("COMMENT", consume: false))
+                            else if (IsToken("COMMENT"))
                             {
                                 prepared = PrepareComment(current);
                             }
                             break;
 
                         case 'D':
-                            if (IsWord("DELETE", consume: false))
+                            if (IsToken("DELETE"))
                             {
                                 Statement statement = ReadStatement();
                                 prepared = PrepareParsedStatement(current, statement);
                             }
-                            else if (IsWord("DROP", consume: false))
+                            else if (IsToken("DROP"))
                             {
                                 prepared = ParseDropDispatch(current);
                             }
@@ -991,7 +999,7 @@ public sealed partial class Parser
                             break;
 
                         case 'E':
-                            if (IsWord("EXPLAIN", consume: false))
+                            if (IsToken("EXPLAIN"))
                             {
                                 prepared = PrepareExplain(start);
                             }
@@ -1042,7 +1050,7 @@ public sealed partial class Parser
                             break;
 
                         case 'M':
-                            if (IsWord("MERGE", consume: false))
+                            if (IsToken("MERGE"))
                             {
                                 prepared = PrepareMerge(current);
                             }
@@ -1065,7 +1073,7 @@ public sealed partial class Parser
                                 throw new TODOException(
                                     "Parser.parseGrantRevoke: GrantRevoke, users, roles and rights are not ported (D-004)");
                             }
-                            else if (IsWord("RUNSCRIPT", consume: false))
+                            else if (IsToken("RUNSCRIPT"))
                             {
                                 prepared = PrepareRunScript(current);
                             }
@@ -1078,7 +1086,7 @@ public sealed partial class Parser
                             {
                                 prepared = PrepareReplace(current);
                             }
-                            else if (IsWord("REFRESH", consume: false))
+                            else if (IsToken("REFRESH"))
                             {
                                 prepared = PrepareRefreshMaterializedView(current);
                             }
@@ -1089,11 +1097,11 @@ public sealed partial class Parser
                             {
                                 prepared = ParseSavepoint();
                             }
-                            else if (IsWord("SCRIPT", consume: false))
+                            else if (IsToken("SCRIPT"))
                             {
                                 prepared = PrepareScript(current);
                             }
-                            else if (IsWord("SHUTDOWN", consume: false))
+                            else if (IsToken("SHUTDOWN"))
                             {
                                 Read();
                                 int type = CommandInterface.Shutdown;
@@ -1110,14 +1118,14 @@ public sealed partial class Parser
                             break;
 
                         case 'T':
-                            if (IsWord("TRUNCATE", consume: false))
+                            if (IsToken("TRUNCATE"))
                             {
                                 prepared = PrepareTruncateTable(current);
                             }
                             break;
 
                         case 'U':
-                            if (IsWord("UPDATE", consume: false))
+                            if (IsToken("UPDATE"))
                             {
                                 Statement statement = ReadStatement();
                                 prepared = PrepareParsedStatement(current, statement);
@@ -1137,16 +1145,7 @@ public sealed partial class Parser
 
         if (prepared is null)
         {
-            if (CurrentType == ParserUtil.Identifier && Current.IsQuoted)
-            {
-                throw GetSyntaxError();
-            }
-
-            // Temporary adapter for families whose prepared parser is not ported yet. The
-            // sessionless model API uses the same DTO reader and remains available.
-            Statement statement = ReadStatement();
-            statement.Sql = sql;
-            prepared = PrepareParsedStatement(current, statement);
+            throw GetSyntaxError();
         }
 
         if (ReadIf(Token.OpenBrace))
@@ -1185,45 +1184,76 @@ public sealed partial class Parser
 
     private Prepared ParseCreateDispatch(SessionLocal current)
     {
-        if (IsCreateMaterializedView())
+        int objectIndex = position + 1;
+        if (IsWordAt(objectIndex, "OR") && IsWordAt(objectIndex + 1, "REPLACE"))
         {
-            return PrepareCreateMaterializedView(current);
+            objectIndex += 2;
         }
 
-        if (IsWordAt(position + 1, "OR") && IsWordAt(position + 2, "REPLACE")
-            && IsWordAt(position + 3, "SYNONYM"))
+        if (IsWordAt(objectIndex, "FORCE"))
         {
-            return PrepareCreateSynonym(current);
+            objectIndex++;
         }
 
-        if (NextIs("VIEW") || NextIs("OR") || NextIs("FORCE"))
+        if (IsWordAt(objectIndex, "VIEW"))
         {
             return PrepareCreateView(current);
         }
 
-        if (NextIs("USER"))
+        if (IsWordAt(objectIndex, "MATERIALIZED"))
+        {
+            return PrepareCreateMaterializedView(current);
+        }
+
+        if (IsWordAt(objectIndex, "ALIAS"))
+        {
+            throw new TODOException("Parser.parseCreateFunctionAlias: FunctionAlias is not ported (D-037)");
+        }
+
+        if (IsWordAt(objectIndex, "SEQUENCE"))
+        {
+            return PrepareCreateSequence(current);
+        }
+
+        if (IsWordAt(objectIndex, "USER"))
         {
             throw new TODOException("Parser.parseCreateUser: CreateUser and users are not ported (D-004)");
         }
 
-        if (NextIs("ROLE"))
+        if (IsWordAt(objectIndex, "TRIGGER"))
+        {
+            throw new TODOException("Parser.parseCreateTrigger: CreateTrigger is not ported");
+        }
+
+        if (IsWordAt(objectIndex, "ROLE"))
         {
             throw new TODOException("Parser.parseCreateRole: CreateRole and roles are not ported (D-004)");
         }
 
-        if (NextIs("SYNONYM"))
+        if (IsWordAt(objectIndex, "SCHEMA"))
         {
-            return PrepareCreateSynonym(current);
+            return PrepareCreateSchema(current);
         }
 
-        if (NextIs("CONSTANT"))
+        if (IsWordAt(objectIndex, "CONSTANT"))
         {
             return PrepareCreateConstant(current);
         }
 
-        if (NextIs("SEQUENCE"))
+        if (IsWordAt(objectIndex, "DOMAIN") || IsWordAt(objectIndex, "TYPE")
+            || IsWordAt(objectIndex, "DATATYPE"))
         {
-            return PrepareCreateSequence(current);
+            return PrepareCreateDomain(current);
+        }
+
+        if (IsWordAt(objectIndex, "AGGREGATE"))
+        {
+            throw new TODOException("Parser.parseCreateAggregate: CreateAggregate is not ported");
+        }
+
+        if (IsWordAt(objectIndex, "LINKED"))
+        {
+            throw new TODOException("Parser.parseCreateLinkedTable: linked tables are not ported (D-030)");
         }
 
         if (NextIsTable())
@@ -1255,22 +1285,49 @@ public sealed partial class Parser
             return ParseCreateTable(temporary, globalTemporary, persistIndexes);
         }
 
-        if (NextIs("DOMAIN") || NextIs("TYPE") || NextIs("DATATYPE"))
+        if (IsWordAt(objectIndex, "SYNONYM"))
         {
-            return PrepareCreateDomain(current);
+            return PrepareCreateSynonym(current);
         }
 
-        if (NextIs("SCHEMA"))
-        {
-            return PrepareCreateSchema(current);
-        }
-
+        // CREATE INDEX still uses the DTO reader until its prepared family is ported.
         Statement statement = ReadStatement();
         return PrepareParsedStatement(current, statement);
     }
 
     private Prepared ParseDropDispatch(SessionLocal current)
     {
+        if (NextIs("TABLE"))
+        {
+            return ParseDrop();
+        }
+
+        if (NextIs("INDEX"))
+        {
+            Statement statement = ReadStatement();
+            return PrepareParsedStatement(current, statement);
+        }
+
+        if (NextIs("USER"))
+        {
+            throw new TODOException("Parser.parseDropUser: DropUser and users are not ported (D-004)");
+        }
+
+        if (NextIs("SEQUENCE"))
+        {
+            return PrepareDropSequence(current);
+        }
+
+        if (NextIs("CONSTANT"))
+        {
+            return PrepareDropConstant(current);
+        }
+
+        if (NextIs("TRIGGER"))
+        {
+            throw new TODOException("Parser.parseDropTrigger: DropTrigger is not ported");
+        }
+
         if (NextIs("MATERIALIZED"))
         {
             return PrepareDropMaterializedView(current);
@@ -1281,29 +1338,19 @@ public sealed partial class Parser
             return PrepareDropView(current);
         }
 
-        if (NextIs("USER"))
-        {
-            throw new TODOException("Parser.parseDropUser: DropUser and users are not ported (D-004)");
-        }
-
         if (NextIs("ROLE"))
         {
             throw new TODOException("Parser.parseDropRole: DropRole and roles are not ported (D-004)");
         }
 
-        if (NextIs("SYNONYM"))
+        if (NextIs("ALIAS"))
         {
-            return PrepareDropSynonym(current);
+            throw new TODOException("Parser.parseDropFunctionAlias: FunctionAlias is not ported (D-037)");
         }
 
-        if (NextIs("CONSTANT"))
+        if (NextIs("SCHEMA"))
         {
-            return PrepareDropConstant(current);
-        }
-
-        if (NextIs("TABLE"))
-        {
-            return ParseDrop();
+            return PrepareDropSchema(current);
         }
 
         if (NextIs("ALL"))
@@ -1316,35 +1363,29 @@ public sealed partial class Parser
             return PrepareDropDomain(current);
         }
 
-        if (NextIs("SEQUENCE"))
+        if (NextIs("AGGREGATE"))
         {
-            return PrepareDropSequence(current);
+            throw new TODOException("Parser.parseDropAggregate: DropAggregate is not ported");
         }
 
-        if (NextIs("SCHEMA"))
+        if (NextIs("SYNONYM"))
         {
-            return PrepareDropSchema(current);
+            return PrepareDropSynonym(current);
         }
 
-        Statement statement = ReadStatement();
-        return PrepareParsedStatement(current, statement);
+        throw GetSyntaxError();
     }
 
     private Prepared ParseAlterDispatch(SessionLocal current)
     {
-        if (NextIs("VIEW"))
+        if (NextIs("TABLE"))
         {
-            return PrepareAlterView(current);
+            return ParseAlterTable();
         }
 
         if (NextIs("USER"))
         {
             throw new TODOException("Parser.parseAlterUser: AlterUser and users are not ported (D-004)");
-        }
-
-        if (NextIs("TABLE"))
-        {
-            return ParseAlterTable();
         }
 
         if (NextIs("INDEX"))
@@ -1357,9 +1398,14 @@ public sealed partial class Parser
             return PrepareAlterSchema(current);
         }
 
-        if (NextIs("TYPE"))
+        if (NextIs("SEQUENCE"))
         {
-            return PrepareAlterType(current);
+            return PrepareAlterSequence(current);
+        }
+
+        if (NextIs("VIEW"))
+        {
+            return PrepareAlterView(current);
         }
 
         if (NextIs("DOMAIN"))
@@ -1367,13 +1413,12 @@ public sealed partial class Parser
             return PrepareAlterDomain(current);
         }
 
-        if (NextIs("SEQUENCE"))
+        if (NextIs("TYPE"))
         {
-            return PrepareAlterSequence(current);
+            return PrepareAlterType(current);
         }
 
-        Statement statement = ReadStatement();
-        return PrepareParsedStatement(current, statement);
+        throw GetSyntaxError();
     }
 
     /// <summary>
@@ -2036,7 +2081,8 @@ public sealed partial class Parser
 
         int nestedStart = position;
         Prepared nested;
-        if (position < tokens.Count && (IsDirectQuery(position) || CurrentType == Token.OpenParen))
+        if (CurrentType is ParserUtil.Select or ParserUtil.Table or ParserUtil.Values
+            or ParserUtil.With or Token.OpenParen)
         {
             nested = ParseQueryExpression(prepare: false);
             if (nested is Query.Query query)
@@ -2044,21 +2090,27 @@ public sealed partial class Parser
                 query.SetNeverLazy(true);
             }
         }
+        else if (IsToken("DELETE"))
+        {
+            Statement statement = ReadStatement();
+            nested = PrepareParsedStatement(current, statement);
+        }
+        else if (IsToken("UPDATE"))
+        {
+            Statement statement = ReadStatement();
+            nested = PrepareParsedStatement(current, statement);
+        }
         else if (IsWord("INSERT"))
         {
             nested = ParseInsert(nestedStart);
         }
-        else if (IsWord("MERGE", consume: false))
+        else if (IsToken("MERGE"))
         {
-            // As in the reference's parseExplain: EXPLAIN accepts MERGE alongside
-            // DELETE, UPDATE and INSERT.
             nested = PrepareMerge(current);
         }
         else
         {
-            Statement statement = ReadStatement();
-            statement.Sql = sql;
-            nested = PrepareParsedStatement(current, statement);
+            throw GetSyntaxError();
         }
 
         SetSql(nested, nestedStart);
@@ -2644,8 +2696,13 @@ public sealed partial class Parser
     {
         if (ReadIf(Token.OpenParen))
         {
+            // ORDER BY / OFFSET / FETCH are parsed after the select closes its
+            // parameter scope. Record them on this term so result reuse sees
+            // a change to those parameters.
+            BitSet outerUsedParameters = OpenParametersScope();
             Query.Query query = ParseQueryExpressionBody();
             ParseEndOfQuery(query);
+            query.SetParameterList(CloseParametersScope(outerUsedParameters));
             Expect(Token.CloseParen, ")");
             return query;
         }
@@ -4270,6 +4327,11 @@ public sealed partial class Parser
         ExpectWord("DROP");
         ExpectWord("ALL");
         ExpectWord("OBJECTS");
+        if (IsWord("DELETE", consume: false) && IsWordAt(position + 1, "FILES"))
+        {
+            throw new TODOException("Parser.parseDrop: DROP ALL OBJECTS DELETE FILES is not ported");
+        }
+
         Ddl.DropDatabase command = new(session);
         command.SetDropAllObjects(true);
         return command;
@@ -9726,11 +9788,42 @@ public sealed partial class Parser
         {
             if (scope.TableSubqueries.TryGetValue(name, out Tables.Table? table))
             {
+                if (table is Tables.CTE cte)
+                {
+                    // A query that reads the CTE depends on its parameters.
+                    foreach (Expressions.Parameter parameter in cte.GetParameters() ?? [])
+                    {
+                        UseCteParameter(parameter);
+                    }
+                }
+
                 return table;
             }
         }
 
         return null;
+    }
+
+    /// <summary>
+    /// Marks a CTE parameter as used. A query reparsed from its SQL does not contain
+    /// the CTE parameter, so it is added to this parser at its original index.
+    /// </summary>
+    private void UseCteParameter(Expressions.Parameter parameter)
+    {
+        int index = parameter.GetIndex();
+        if (index >= parameterList.Count || parameterList[index] is null)
+        {
+            List<Expressions.Parameter> list = new(parameterList);
+            while (list.Count <= index)
+            {
+                list.Add(null!);
+            }
+
+            list[index] = parameter;
+            parameterList = list;
+        }
+
+        usedParameters.Set(index);
     }
 
     /// <summary>
@@ -10072,6 +10165,17 @@ public sealed partial class Parser
         }
 
         return true;
+    }
+
+    private bool IsToken(string word)
+    {
+        if (IsWord(word, consume: false, addExpected: false))
+        {
+            return true;
+        }
+
+        AddExpected(word);
+        return false;
     }
 
     private void ExpectWord(string word)

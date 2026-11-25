@@ -59,7 +59,7 @@ public class UnaryOperation : Operation1
 
         if (arg.IsConstant())
         {
-            return ValueExpression.Get(GetValue(session));
+            return TypedValueExpression.GetTypedIfNull(GetValue(session), type!);
         }
 
         return this;

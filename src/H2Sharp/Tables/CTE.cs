@@ -8,9 +8,11 @@
  *
  * A common table expression: the table a WITH clause names.
  */
+using System.Collections.Generic;
 using System.Text;
 using H2Sharp.Command.Query;
 using H2Sharp.Engine;
+using H2Sharp.Expressions;
 using H2Sharp.Indexes;
 using H2Sharp.Result;
 using H2Sharp.Schemas;
@@ -31,6 +33,8 @@ public sealed class CTE : QueryExpressionTable
     private bool recursive;
 
     private string querySQL = string.Empty;
+
+    private List<Parameter>? originalParameters;
 
     private ResultInterface? recursiveResult;
 
@@ -54,12 +58,16 @@ public sealed class CTE : QueryExpressionTable
         tables = [.. query.GetTables()];
         columns = InitColumns(session, columnTemplates, query, false, true);
         viewQuery = query;
+        originalParameters = query.GetParameters();
         this.querySQL = querySQL ?? string.Empty;
         this.recursive = recursive;
         index = recursive ? new RecursiveIndex(this, query) : new RegularQueryExpressionIndex(this, query);
     }
 
     internal void SetColumnsForResolution(Column[] resolutionColumns) => columns = resolutionColumns;
+
+    /// <summary>The parameters used in the query of this CTE.</summary>
+    public List<Parameter>? GetParameters() => originalParameters;
 
     /// <inheritdoc/>
     public override StringBuilder GetSql(StringBuilder builder, int sqlFlags)

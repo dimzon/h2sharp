@@ -205,14 +205,19 @@ public interface IFileStore
     long GetMaxPageSize();
 
     /// <summary>
-    /// How long unused versions are kept, in milliseconds.
+    /// How long unused chunks are retained, in milliseconds.
     /// </summary>
     int GetRetentionTime();
 
     /// <summary>
-    /// Sets how long unused versions are kept.
+    /// Sets how long unused chunks are retained, in milliseconds.
     /// </summary>
     void SetRetentionTime(int ms);
+
+    /// <summary>
+    /// Stops retaining unused chunks and drops them after syncing newer chunks.
+    /// </summary>
+    void StopRetainingUnusedChunks();
 
     /// <summary>
     /// Whether the unsaved memory calls for a store.
@@ -1042,11 +1047,9 @@ public sealed class MVStore : IDisposable
                             }
 
                             Commit();
-                            SetRetentionTime(0);
+                            // after restart all chunks held by RETENTION_TIME will be dead anyway
+                            fileStore.StopRetainingUnusedChunks();
                             fileStore.Stop(compactFully ? 0 : allowedCompactionTime);
-                            Debug.Assert(oldestVersionToKeep.Get() == currentVersion,
-                                oldestVersionToKeep.Get().ToString(CultureInfo.InvariantCulture) + " != "
-                                + currentVersion.ToString(CultureInfo.InvariantCulture));
                         }
 
                         ((IAnyMap)meta).MapClose();
@@ -1380,7 +1383,10 @@ public sealed class MVStore : IDisposable
     public void Sync()
     {
         CheckOpen();
-        fileStore?.Sync();
+        if (fileStore is not null)
+        {
+            ExecuteFilestoreOperation(fileStore.Sync);
+        }
     }
 
     /// <summary>
@@ -1489,12 +1495,13 @@ public sealed class MVStore : IDisposable
     public void SetReuseSpace(bool reuseSpace) => fileStore!.SetReuseSpace(reuseSpace);
 
     /// <summary>
-    /// How long unused versions are kept, in milliseconds.
+    /// How long unused chunks are retained, in milliseconds. A chunk that contains
+    /// no live data may be overwritten once it has been unused for this time.
     /// </summary>
     public int GetRetentionTime() => fileStore is null ? 0 : fileStore.GetRetentionTime();
 
     /// <summary>
-    /// Sets how long unused versions are kept.
+    /// Sets how long unused chunks are retained.
     /// </summary>
     public void SetRetentionTime(int ms)
     {

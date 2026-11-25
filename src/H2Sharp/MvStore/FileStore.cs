@@ -613,6 +613,23 @@ public abstract class FileStore<C> : FileStore, IFileStore, FileStore.ISerializa
     public void SetRetentionTime(int ms) => retentionTime = ms;
 
     /// <inheritdoc/>
+    public void StopRetainingUnusedChunks()
+    {
+        SetRetentionTime(0);
+        bool hasDead;
+        lock (deadChunksLock)
+        {
+            hasDead = deadChunks.Count != 0;
+        }
+
+        if (hasDead)
+        {
+            Sync();
+            DropUnusedChunks();
+        }
+    }
+
+    /// <inheritdoc/>
     public abstract bool ShouldSaveNow(int unsavedMemory, int autoCommitMemory);
 
     /// <inheritdoc/>
@@ -1004,7 +1021,7 @@ public abstract class FileStore<C> : FileStore, IFileStore, FileStore.ISerializa
             while (deadChunks.Count != 0)
             {
                 C chunk = deadChunks.First!.Value;
-                if (!(chunk.IsAllocated() && IsSeasonedChunk(chunk, time)
+                if (!(chunk.IsAllocated() && IsUnusedForRetentionTime(chunk, time)
                     && CanOverwriteChunk(chunk, oldestVersionToKeep)))
                 {
                     // if chunk is not ready yet, leave it at the head and exit
@@ -1056,6 +1073,16 @@ public abstract class FileStore<C> : FileStore, IFileStore, FileStore.ISerializa
     {
         int retentionTime = GetRetentionTime();
         return retentionTime < 0 || chunk.Time + retentionTime <= time;
+    }
+
+    /// <summary>
+    /// Chunks written since this chunk became unused have to be on disk before its
+    /// space is overwritten, so the retention time counts from that moment.
+    /// </summary>
+    private bool IsUnusedForRetentionTime(C chunk, long time)
+    {
+        int retentionTime = GetRetentionTime();
+        return retentionTime < 0 || chunk.Unused + retentionTime <= time;
     }
 
     private bool IsRewritable(C chunk, long time)
@@ -1228,8 +1255,11 @@ public abstract class FileStore<C> : FileStore, IFileStore, FileStore.ISerializa
     {
         lastCommitTime = GetTimeSinceCreation();
         GetMvStore().OnVersionChange(version);
+        // Hold the new version until serialization finishes. Otherwise a closed map still
+        // referenced by an undo log can be removed before its pages are serialized.
+        MVStore.TxCounter txCounter = GetMvStore().RegisterVersionUsage();
         SubmitOrRun(serializationExecutor,
-            () => SerializeAndStore(syncWrite, changed, lastCommitTime, version),
+            () => SerializeAndStore(syncWrite, changed, lastCommitTime, txCounter),
             syncWrite, PipeLength);
     }
 
@@ -1262,7 +1292,7 @@ public abstract class FileStore<C> : FileStore, IFileStore, FileStore.ISerializa
         action();
     }
 
-    private void SerializeAndStore(bool syncRun, List<object> changed, long time, long version)
+    private void SerializeAndStore(bool syncRun, List<object> changed, long time, MVStore.TxCounter txCounter)
     {
         serializationLock.Lock();
         try
@@ -1281,10 +1311,12 @@ public abstract class FileStore<C> : FileStore, IFileStore, FileStore.ISerializa
             WriteBuffer buff;
             try
             {
-                c = CreateChunk(time, version);
+                c = CreateChunk(time, txCounter.version);
                 chunks[c.Id] = c;
                 buff = GetWriteBuffer();
                 SerializeToBuffer(buff, changed, c);
+                // Chunk serialization is complete, so this version can be released.
+                GetMvStore().DeregisterVersionUsage(txCounter);
             }
             catch (Exception)
             {

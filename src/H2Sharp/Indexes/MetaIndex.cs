@@ -26,6 +26,8 @@ public class MetaIndex : Index
 
     private readonly bool scan;
 
+    private readonly bool lookup;
+
     /// <summary>
     /// Creates a metadata index.
     /// </summary>
@@ -33,10 +35,24 @@ public class MetaIndex : Index
     /// <param name="columns">the index columns</param>
     /// <param name="scan">whether this is the scan index</param>
     public MetaIndex(MetaTable meta, IndexColumn[] columns, bool scan)
+        : this(meta, columns, scan, false)
+    {
+    }
+
+    /// <summary>
+    /// Creates a metadata index.
+    /// </summary>
+    /// <param name="meta">the metadata table</param>
+    /// <param name="columns">the index columns</param>
+    /// <param name="scan">whether this is the scan index</param>
+    /// <param name="lookup">whether the table generates the rows for a value of the index
+    /// column without walking all objects</param>
+    public MetaIndex(MetaTable meta, IndexColumn[] columns, bool scan, bool lookup)
         : base(meta, 0, null!, columns, 0, IndexType.CreateNonUnique(true))
     {
         this.meta = meta;
         this.scan = scan;
+        this.lookup = lookup;
     }
 
     /// <inheritdoc/>
@@ -70,6 +86,13 @@ public class MetaIndex : Index
         if (scan)
         {
             return 10 * MetaTable.RowCountApproximation;
+        }
+
+        if (!lookup)
+        {
+            // The generator walks all objects and only skips the rows of other values,
+            // a lookup costs nearly as much as a scan.
+            return 10 * MetaTable.RowCountApproximation - 1;
         }
 
         return GetCostRangeIndex(masks, MetaTable.RowCountApproximation, filters, filter,

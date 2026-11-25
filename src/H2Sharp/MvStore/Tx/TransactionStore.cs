@@ -72,6 +72,12 @@ public class TransactionStore : IDisposable
     private int state = Open;
 
     /// <summary>
+    /// Counter of rollbacks, incremented after the undo of each rollback. Waiting
+    /// transactions use it to detect a rollback made after they read a blocked entry.
+    /// </summary>
+    internal readonly AtomicLong rollbackCounter = new();
+
+    /// <summary>
     /// Soft limit on concurrently open transactions.
     /// </summary>
     private int maxTransactionId = MaxOpenTransactions;
@@ -239,7 +245,7 @@ public class TransactionStore : IDisposable
                                     }
 
                                     var transaction = new Transaction(null, transactionId, commitOrder,
-                                                                                status, name, logId, 1, 0, null, null);
+                                                                                status, name, logId, 1, 0, null, null, null);
                                     leftoverTransactions.Add(transaction);
                                     continue;
                                 }
@@ -524,7 +530,8 @@ public class TransactionStore : IDisposable
         Debug.Assert(!Volatile.Read(ref committingTransactions)!.Get(transactionId));
 
         var transaction = new Transaction(this, transactionId, sequenceNo, status, name, logId,
-                timeoutMillis, ownerId, isolationLevel, listener);
+                timeoutMillis, ownerId, isolationLevel, listener,
+                Store.IsVersioningRequired() ? Store.RegisterVersionUsage() : null);
 
         Debug.Assert(Volatile.Read(ref transactions[transactionId]) is null);
         Volatile.Write(ref transactions[transactionId], transaction);
@@ -891,6 +898,7 @@ public class TransactionStore : IDisposable
             decisionMaker.Reset();
         }
 
+        Volatile.Write(ref t.lastRollback, rollbackCounter.IncrementAndGet());
         t.NotifyAllWaitingTransactions();
     }
 

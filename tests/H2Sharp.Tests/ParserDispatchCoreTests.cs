@@ -71,6 +71,51 @@ public sealed class ParserDispatchCoreTests
         Assert.Equal(CommandInterface.Shutdown, transaction.GetCommandType());
     }
 
+    [Fact]
+    public void CreateOrReplaceAliasIsNotMisroutedAsAView()
+    {
+        using H2Connection connection = Open();
+        Assert.Throws<TODOException>(() => connection.Session!.PrepareCommand(
+            "CREATE OR REPLACE ALIAS X FOR \"java.lang.Math.abs\""));
+    }
+
+    [Fact]
+    public void ExplainRefusesDdlInsteadOfUsingTheLegacyFallback()
+    {
+        using H2Connection connection = Open();
+        H2SharpException error = Assert.Throws<H2SharpException>(
+            () => connection.Session!.PrepareCommand("EXPLAIN CREATE TABLE T(ID INT)"));
+        Assert.Equal(Api.ErrorCode.SyntaxError2, error.H2ErrorCode);
+    }
+
+    [Fact]
+    public void ExplainStillAcceptsTheFourDmlFamilies()
+    {
+        using H2Connection connection = Open();
+        connection.Session!.PrepareCommand("CREATE TABLE T(ID INT)").ExecuteUpdate(false);
+        string[] statements =
+        [
+            "EXPLAIN DELETE FROM T",
+            "EXPLAIN UPDATE T SET ID = 1",
+            "EXPLAIN INSERT INTO T VALUES (1)",
+            "EXPLAIN MERGE INTO T KEY(ID) VALUES (1)",
+        ];
+
+        foreach (string sql in statements)
+        {
+            CommandContainer command = Assert.IsType<CommandContainer>(connection.Session.PrepareCommand(sql));
+            Assert.IsType<Explain>(command.GetPreparedCommand());
+        }
+    }
+
+    [Fact]
+    public void DropAllObjectsDeleteFilesIsRefusedExplicitly()
+    {
+        using H2Connection connection = Open();
+        Assert.Throws<TODOException>(() => connection.Session!.PrepareCommand(
+            "DROP ALL OBJECTS DELETE FILES"));
+    }
+
     private static H2Connection Open()
     {
         H2Connection connection = new("Data Source=dispatch_core_" + Guid.NewGuid().ToString("N") + ";Storage=Memory");

@@ -206,12 +206,29 @@ public class IndexCondition
         => expression!.GetValue(session);
 
     /// <summary>
+    /// Checks whether a runtime value can be used for an index lookup on the column.
+    /// A different type may be compared after conversion to a higher type whose ordering
+    /// differs from the indexed column, which would make the lookup miss rows.
+    /// </summary>
+    internal static bool IsSafeValue(Column column, Value value)
+    {
+        TypeInfo columnType = column.GetTypeInfo();
+        int valueType = value.GetValueType();
+        if (valueType == columnType.GetValueType() || valueType == Value.Null)
+        {
+            return true;
+        }
+
+        return TypeInfo.HaveSameOrdering(columnType, TypeInfo.GetHigherType(columnType, value.GetTypeInfo()));
+    }
+
+    /// <summary>
     /// Gets the current values of this condition's expression list.
     /// </summary>
     /// <param name="session">the session</param>
     /// <param name="sortTypes">the sort types</param>
-    /// <returns>the values</returns>
-    public Value?[] GetCurrentValueList(SessionLocal session, int[] sortTypes)
+    /// <returns>The values, or null if a value cannot safely use this index.</returns>
+    public Value?[]? GetCurrentValueList(SessionLocal session, int[] sortTypes)
     {
         IComparer<Value> comparator;
         if (compoundColumns)
@@ -242,6 +259,15 @@ public class IndexCondition
                 foreach (Expression e in expressionList!)
                 {
                     ValueRow v = (ValueRow)e.GetValue(session);
+                    Value[] values = v.GetList();
+                    for (int i = 0; i < values.Length; i++)
+                    {
+                        if (!IsSafeValue(columns[i], values[i]))
+                        {
+                            return null;
+                        }
+                    }
+
                     v = Column.Convert(session, columns, v);
                     _ = valueSet.Add(v);
                 }
@@ -252,6 +278,11 @@ public class IndexCondition
                 foreach (Expression e in expressionList!)
                 {
                     Value v = e.GetValue(session);
+                    if (!IsSafeValue(col, v))
+                    {
+                        return null;
+                    }
+
                     v = col.Convert(session, v);
                     _ = valueSet.Add(v);
                 }

@@ -41,6 +41,12 @@ internal sealed class MVSortedTempResult : MVTempResult
     private readonly int[]? indexes;
 
     /// <summary>
+    /// Whether rows need a sequence number to preserve comparison-equivalent values
+    /// with different representations.
+    /// </summary>
+    private readonly bool preserveRowValues;
+
+    /// <summary>
     /// Map with rows as keys and counts of duplicate rows as values.
     /// </summary>
     private readonly MVMap<object, object> map;
@@ -99,6 +105,7 @@ internal sealed class MVSortedTempResult : MVTempResult
         distinct = parent.distinct;
         distinctIndexes = parent.distinctIndexes;
         indexes = parent.indexes;
+        preserveRowValues = parent.preserveRowValues;
         map = parent.map;
         rowCount = parent.rowCount;
     }
@@ -125,7 +132,22 @@ internal sealed class MVSortedTempResult : MVTempResult
     {
         this.distinct = distinct;
         this.distinctIndexes = distinctIndexes;
-        int[] sortTypes = new int[resultColumnCount];
+        bool preserveRowValues = false;
+        if (!distinct && distinctIndexes is null)
+        {
+            foreach (Expression expression in expressions)
+            {
+                if (!DataType.HasTotalOrdering(expression.GetTypeInfo().GetValueType()))
+                {
+                    preserveRowValues = true;
+                    break;
+                }
+            }
+        }
+
+        this.preserveRowValues = preserveRowValues;
+        int keyColumnCount = resultColumnCount + (preserveRowValues ? 1 : 0);
+        int[] sortTypes = new int[keyColumnCount];
         int[]? reorder = null;
         if (sort is not null)
         {
@@ -168,11 +190,32 @@ internal sealed class MVSortedTempResult : MVTempResult
         }
 
         indexes = reorder;
+        RowFactory.DefaultRowFactory rowFactory = (RowFactory.DefaultRowFactory)database.GetRowFactory();
         ValueDataType keyType = new(
             database,
             database.GetCompareMode(),
             null,
             SortOrder.AddNullOrdering(database, sortTypes));
+        TypeInfo[] types = new TypeInfo[keyColumnCount];
+        // LocalResult can be built directly with an empty expression list and only a column
+        // count. Such a result has no expression types to wire into a row factory; its
+        // ValueDataType already compares the stored values correctly.
+        if (expressions.Length >= resultColumnCount)
+        {
+            for (int i = 0; i < resultColumnCount; i++)
+            {
+                types[i] = expressions[indexes is null ? i : indexes[i]].GetTypeInfo();
+            }
+
+            if (preserveRowValues)
+            {
+                types[resultColumnCount] = TypeInfo.TypeInteger;
+            }
+
+            keyType.SetRowFactory(rowFactory.CreateRowFactory(
+                database, database.GetCompareMode(), database,
+                SortOrder.AddNullOrdering(database, sortTypes), null, types, keyColumnCount, false));
+        }
         // The reference's map is MVMap<ValueRow, Long>. C# generics are invariant, so the
         // object-keyed map adapter carries the same data types.
         MVMap<object, object>.Builder<object, object> builder = new MVMap<object, object>.Builder<object, object>()
@@ -183,17 +226,31 @@ internal sealed class MVSortedTempResult : MVTempResult
         if (distinct && resultColumnCount != visibleColumnCount || distinctIndexes is not null)
         {
             int count;
+            TypeInfo[] distinctTypes;
             if (distinctIndexes is not null)
             {
                 count = distinctIndexes.Length;
+                distinctTypes = new TypeInfo[count];
+                for (int i = 0; i < count; i++)
+                {
+                    distinctTypes[i] = expressions[distinctIndexes[i]].GetTypeInfo();
+                }
             }
             else
             {
                 count = visibleColumnCount;
+                distinctTypes = new TypeInfo[count];
+                for (int i = 0; i < count; i++)
+                {
+                    distinctTypes[i] = expressions[i].GetTypeInfo();
+                }
             }
 
             ValueDataType distinctType = new(
                 database, database.GetCompareMode(), null, new int[count]);
+            distinctType.SetRowFactory(rowFactory.CreateRowFactory(
+                database, database.GetCompareMode(), database,
+                new int[count], null, distinctTypes, count, false));
             DataType<Value> distinctValueType = distinctIndexes is not null && sort is not null
                 ? (orderedDistinctOnType = keyType)!
                 : NullValueDataType.Instance;
@@ -330,6 +387,14 @@ internal sealed class MVSortedTempResult : MVTempResult
             values = reordered;
         }
 
+        if (preserveRowValues)
+        {
+            Value?[] keyValues = new Value?[resultColumnCount + 1];
+            Array.Copy(values, keyValues, resultColumnCount);
+            keyValues[resultColumnCount] = ValueInteger.Get(rowCount);
+            values = keyValues;
+        }
+
         return ValueRow.Get(values);
     }
 
@@ -344,6 +409,12 @@ internal sealed class MVSortedTempResult : MVTempResult
             }
 
             key = values;
+        }
+        else if (preserveRowValues)
+        {
+            Value?[] resultValues = new Value?[resultColumnCount];
+            Array.Copy(key, resultValues, resultColumnCount);
+            key = resultValues;
         }
 
         return key;

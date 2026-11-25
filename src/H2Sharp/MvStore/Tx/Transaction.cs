@@ -127,6 +127,12 @@ public sealed class Transaction
     /// </summary>
     private volatile bool notificationRequested;
 
+    /// <summary>
+    /// Value of the store rollback counter after this transaction's last rollback
+    /// to a savepoint, or zero.
+    /// </summary>
+    internal long lastRollback;
+
     private readonly object sync = new();
 
     /// <summary>
@@ -143,7 +149,8 @@ public sealed class Transaction
 
     internal Transaction(TransactionStore? store, int transactionId, long sequenceNum, int status,
                 string? name, long logId, int timeoutMillis, int ownerId,
-                IsolationLevel? isolationLevel, TransactionStore.RollbackListener? listener)
+                IsolationLevel? isolationLevel, TransactionStore.RollbackListener? listener,
+                MVStore.TxCounter? txCounter)
     {
         this.store = store;
         TransactionId = transactionId;
@@ -155,6 +162,7 @@ public sealed class Transaction
         this.ownerId = ownerId;
         this.isolationLevel = isolationLevel;
         Listener = listener;
+        this.txCounter = txCounter;
     }
 
     /// <summary>
@@ -640,7 +648,8 @@ public sealed class Transaction
     /// </summary>
     internal void CloseIt()
     {
-        transactionMaps.Clear();
+        // Ensure cleanup even when the transaction never used MarkStatementStart/End.
+        ReleaseSnapshot();
         long lastState = SetStatus(StatusClosed);
         if (GetStatus(lastState) != StatusClosed)
         {
@@ -668,6 +677,9 @@ public sealed class Transaction
     /// </summary>
     /// <returns>true when it ended, false on timeout</returns>
     public bool WaitFor(Transaction toWaitFor, string? mapName, object? key, int timeoutMillis)
+        => WaitFor(toWaitFor, mapName, key, timeoutMillis, Store!.rollbackCounter.Get());
+
+    internal bool WaitFor(Transaction toWaitFor, string? mapName, object? key, int timeoutMillis, long rollbackCount)
     {
         blockingTransaction = toWaitFor;
         blockingMapName = mapName;
@@ -677,7 +689,8 @@ public sealed class Transaction
             TryThrowDeadLockException(false);
         }
 
-        bool result = toWaitFor.WaitForThisToEnd(timeoutMillis == -1 ? TimeoutMillis : timeoutMillis, this);
+        bool result = toWaitFor.WaitForThisToEnd(timeoutMillis == -1 ? TimeoutMillis : timeoutMillis, this,
+            rollbackCount);
         blockingMapName = null;
         blockingKey = null;
         blockingTransaction = null;
@@ -709,14 +722,37 @@ public sealed class Transaction
                 Transaction? btx = youngest.blockingTransaction;
                 if (btx is not null)
                 {
-                    _ = youngest.SetStatus(StatusRollingBack);
-                    btx.NotifyAllWaitingTransactions();
+                    if (youngest.MarkAsDeadlockVictim())
+                    {
+                        btx.NotifyAllWaitingTransactions();
+                    }
+
                     return false;
                 }
             }
         }
 
         return false;
+    }
+
+    /// <summary>
+    /// Changes this transaction to rolling back only if it is still open. It may
+    /// have ended in the meantime, for example as the victim of its own detection.
+    /// </summary>
+    private bool MarkAsDeadlockVictim()
+    {
+        long currentState;
+        do
+        {
+            currentState = statusAndLogId.Get();
+            if (GetStatus(currentState) != StatusOpen)
+            {
+                return false;
+            }
+        } while (!statusAndLogId.CompareAndSet(currentState,
+            ComposeState(StatusRollingBack, GetLogId(currentState), HasRollback(currentState))));
+
+        return true;
     }
 
     private void TryThrowDeadLockException(bool throwIt)
@@ -743,14 +779,15 @@ public sealed class Transaction
         }
     }
 
-    private bool WaitForThisToEnd(int millis, Transaction waiter)
+    private bool WaitForThisToEnd(int millis, Transaction waiter, long rollbackCount)
     {
         lock (sync)
         {
             long start = System.Diagnostics.Stopwatch.GetTimestamp();
             notificationRequested = true;
-            long state;
-            while (IsActive(GetStatus(state = statusAndLogId.Get())) && !HasRollback(state))
+            // The rollback flag stays set after the first savepoint rollback. Only a
+            // rollback newer than the blocked-entry read should end this wait.
+            while (IsActive(GetStatus()) && Volatile.Read(ref lastRollback) <= rollbackCount)
             {
                 if (waiter.GetStatus() != StatusOpen)
                 {
