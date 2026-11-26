@@ -60,7 +60,7 @@ public sealed class H2ValueMapperTests
     }
 
     [Fact]
-    public void DecimalWideScaleNonzeroThrows()
+    public void DecimalWideScaleNonzeroRoundsInTypedGetterAndReadsAsText()
     {
         using H2Connection connection = new("Data Source=decimal_widescale;Storage=Memory");
         connection.Open();
@@ -72,6 +72,8 @@ public sealed class H2ValueMapperTests
         command.CommandText = "SELECT AVG(VAL) FROM T";
         using DbDataReader reader = command.ExecuteReader();
         Assert.True(reader.Read());
-        Assert.Throws<OverflowException>(() => reader.GetDecimal(0));
+        Assert.Equal(typeof(string), reader.GetFieldType(0));
+        Assert.StartsWith("1.333333333333333333333333333", (string)reader.GetValue(0));
+        Assert.InRange(reader.GetDecimal(0), 1.3333m, 1.3334m);
     }
 }

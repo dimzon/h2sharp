@@ -39,14 +39,18 @@ internal sealed class H2ParameterRewritePlan
 
     private readonly int[] sourceIndexes;
 
+    private readonly int[] elementIndexes;
+
     internal H2ParameterRewritePlan(
-        string originalText, Mode mode, string[] parameterNames, string rewrittenText, int[] sourceIndexes)
+        string originalText, Mode mode, string[] parameterNames, string rewrittenText, int[] sourceIndexes,
+        int[]? elementIndexes = null)
     {
         OriginalText = originalText;
         Mode = mode;
         this.parameterNames = parameterNames;
         RewrittenText = rewrittenText;
         this.sourceIndexes = sourceIndexes;
+        this.elementIndexes = elementIndexes ?? CreateNoElementIndexes(sourceIndexes.Length);
     }
 
     internal string OriginalText { get; }
@@ -56,6 +60,18 @@ internal sealed class H2ParameterRewritePlan
     internal string RewrittenText { get; }
 
     internal ReadOnlySpan<int> SourceIndexes => sourceIndexes;
+
+    /// <summary>
+    /// Zero-based index into a named parameter's array value, or -1 for an ordinary parameter.
+    /// </summary>
+    internal ReadOnlySpan<int> ElementIndexes => elementIndexes;
+
+    private static int[] CreateNoElementIndexes(int count)
+    {
+        int[] indexes = new int[count];
+        Array.Fill(indexes, -1);
+        return indexes;
+    }
 
     /// <summary>
     /// Compares the live command inputs with the snapshotted key without allocating. Values and
@@ -141,6 +157,7 @@ internal static class H2ParameterRewriter
         List<(int Start, int End, int Index)> replacements = [];
         Dictionary<string, int> indexes = new(StringComparer.Ordinal);
         List<int> sourceIndexes = [];
+        List<int> elementIndexes = [];
         bool hasNamed = false;
         bool hasAnonymous = false;
         bool hasExplicitIndexed = false;
@@ -207,14 +224,49 @@ internal static class H2ParameterRewriter
                     "No value was given for parameter '$" + name + "'");
             }
 
-            if (!indexes.TryGetValue(name, out int index))
+            // EF compiled queries name an array of arguments and address one element as
+            // $args[1]. H2 has no positional parameter element syntax, so the bracket is
+            // consumed here and the element is bound as its own scalar parameter.
+            int replacementEnd = nameEnd;
+            int element = -1;
+            if (replacementEnd < text.Length && text[replacementEnd] == '[')
             {
-                index = indexes.Count + 1;
-                indexes.Add(name, index);
-                sourceIndexes.Add(parameterIndex);
+                int cursor = replacementEnd + 1;
+                if (cursor >= text.Length || text[cursor] is < '0' or > '9')
+                {
+                    throw new InvalidOperationException(
+                        "An array element of parameter '$" + name + "' needs a positive index");
+                }
+
+                int number = 0;
+                while (cursor < text.Length && text[cursor] is >= '0' and <= '9')
+                {
+                    number = number * 10 + (text[cursor] - '0');
+                    cursor++;
+                }
+
+                if (number < 1 || cursor >= text.Length || text[cursor] != ']')
+                {
+                    throw new InvalidOperationException(
+                        "An array element of parameter '$" + name + "' needs a positive index");
+                }
+
+                element = number - 1;
+                replacementEnd = cursor + 1;
             }
 
-            replacements.Add((start, nameEnd, index));
+            string key = element < 0
+                ? name
+                : name + "\0" + element.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            if (!indexes.TryGetValue(key, out int index))
+            {
+                index = indexes.Count + 1;
+                indexes.Add(key, index);
+                sourceIndexes.Add(parameterIndex);
+                elementIndexes.Add(element);
+            }
+
+            replacements.Add((start, replacementEnd, index));
             hasNamed = true;
         }
 
@@ -227,7 +279,8 @@ internal static class H2ParameterRewriter
         if (hasNamed)
         {
             return new H2ParameterRewritePlan(
-                text, mode, parameterNames, Apply(text, replacements), sourceIndexes.ToArray());
+                text, mode, parameterNames, Apply(text, replacements), sourceIndexes.ToArray(),
+                elementIndexes.ToArray());
         }
 
         int[] ordered = new int[hasParameter ? parameters.Count : 0];

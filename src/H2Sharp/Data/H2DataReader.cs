@@ -236,7 +236,8 @@ public sealed class H2DataReader : DbDataReader, IDbColumnSchemaGenerator
 
     /// <inheritdoc/>
     public override object GetValue(int ordinal)
-        => H2ValueMapper.ToObject(Cell(ordinal), formats) ?? DBNull.Value;
+        => H2ValueMapper.ToObject(Cell(ordinal), result!.GetColumnType(ordinal), formats)
+            ?? DBNull.Value;
 
     /// <inheritdoc/>
     public override int GetValues(object?[] values)
@@ -246,7 +247,7 @@ public sealed class H2DataReader : DbDataReader, IDbColumnSchemaGenerator
         int count = Math.Min(values.Length, row.Length);
         for (int i = 0; i < count; i++)
         {
-            values[i] = H2ValueMapper.ToObject(row[i], formats);
+            values[i] = H2ValueMapper.ToObject(row[i], result!.GetColumnType(i), formats);
         }
 
         return count;
@@ -401,7 +402,7 @@ public sealed class H2DataReader : DbDataReader, IDbColumnSchemaGenerator
     public override decimal GetDecimal(int ordinal)
         => ReadNumeric(ordinal, "Decimal",
             decimalFromInt32, decimalFromInt64, decimalFromSingle, decimalFromDouble, decimalFromDecimal,
-            decimalFromString);
+            decimalFromString, H2ValueMapper.ToDecimalRounded);
 
     /// <inheritdoc/>
     public override double GetDouble(int ordinal)
@@ -647,7 +648,8 @@ public sealed class H2DataReader : DbDataReader, IDbColumnSchemaGenerator
     /// </summary>
     private T ReadNumeric<T>(int ordinal, string target,
         Func<int, T> fromInt32, Func<long, T> fromInt64, Func<float, T> fromSingle,
-        Func<double, T> fromDouble, Func<decimal, T> fromDecimal, Func<string, T> fromString)
+        Func<double, T> fromDouble, Func<decimal, T> fromDecimal, Func<string, T> fromString,
+        Func<Value, decimal>? fromNumericDecimal = null)
     {
         Value? cell = Cell(ordinal);
         if (cell is null or ValueNull)
@@ -670,7 +672,8 @@ public sealed class H2DataReader : DbDataReader, IDbColumnSchemaGenerator
             // through BigDecimal, where losing digits is not acceptable.
             Value.Numeric or Value.Decfloat when typeof(T) == typeof(double) => fromDouble(cell.GetDouble()),
             Value.Numeric or Value.Decfloat when typeof(T) == typeof(float) => fromSingle(cell.GetFloat()),
-            Value.Numeric or Value.Decfloat => fromDecimal(H2ValueMapper.ToDecimal(cell)),
+            Value.Numeric or Value.Decfloat
+                => fromDecimal((fromNumericDecimal ?? H2ValueMapper.ToDecimal)(cell)),
             Value.Char or Value.Varchar or Value.VarcharIgnorecase or Value.Clob
                 => fromString(cell.GetString()!),
             _ => throw CastNotSupported(cell, target),

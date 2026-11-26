@@ -19,6 +19,7 @@
  * ordinary syntax (see JSON_OBJECT), so they pass through untouched.
  */
 using System;
+using System.Collections;
 using System.Collections.Generic;
 using System.Data;
 using System.Data.Common;
@@ -590,6 +591,9 @@ public sealed class H2Command : DbCommand
                 int sourceIndex = rewritePlan is not null && index >= 0 && index < rewritePlan.SourceIndexes.Length
                     ? rewritePlan.SourceIndexes[index]
                     : -1;
+                int elementIndex = rewritePlan is not null && index >= 0 && index < rewritePlan.ElementIndexes.Length
+                    ? rewritePlan.ElementIndexes[index]
+                    : -1;
                 if (sourceIndex < 0)
                 {
                     // No value was supplied for this parameter at all: leave it unset, as
@@ -607,6 +611,12 @@ public sealed class H2Command : DbCommand
                         + " use DBNull.Value for NULL");
                 }
 
+                if (elementIndex >= 0)
+                {
+                    // $args[n] is one scalar, not an H2 array lookup: bind the element itself.
+                    value = ReadArrayElement(value, elementIndex, source.ParameterName);
+                }
+
                 // The declared type of the parameter goes with the value: a TimeSpan declared as
                 // a time of day is TIME, and the same value without that declaration is an
                 // INTERVAL DAY TO SECOND.
@@ -616,6 +626,60 @@ public sealed class H2Command : DbCommand
         }
 
         return containers;
+    }
+
+    private static object ReadArrayElement(object value, int index, string parameterName)
+    {
+        object? element;
+        switch (value)
+        {
+            case Array array:
+                if (index >= array.Length)
+                {
+                    throw new InvalidOperationException(
+                        "Array element " + (index + 1) + " of parameter '" + parameterName
+                        + "' is outside its bounds");
+                }
+
+                element = array.GetValue(index);
+                break;
+            case IList list:
+                if (index >= list.Count)
+                {
+                    throw new InvalidOperationException(
+                        "Array element " + (index + 1) + " of parameter '" + parameterName
+                        + "' is outside its bounds");
+                }
+
+                element = list[index];
+                break;
+            case IEnumerable sequence:
+                element = null;
+                int cursor = 0;
+                foreach (object? item in sequence)
+                {
+                    if (cursor++ == index)
+                    {
+                        element = item;
+                        break;
+                    }
+                }
+
+                if (cursor <= index)
+                {
+                    throw new InvalidOperationException(
+                        "Array element " + (index + 1) + " of parameter '" + parameterName
+                        + "' is outside its bounds");
+                }
+
+                break;
+            default:
+                throw new InvalidOperationException(
+                    "Parameter '" + parameterName + "' is not an array, so element "
+                    + (index + 1) + " cannot be bound");
+        }
+
+        return element ?? DBNull.Value;
     }
 
     /// <summary>

@@ -370,7 +370,25 @@ internal static class H2ValueMapper
     /// </summary>
     /// <param name="value">the engine value, possibly null</param>
     /// <returns>the caller value</returns>
-    internal static object? ToObject(Value? value) => ToObject(value, null);
+    internal static object? ToObject(Value? value) => ToObject(value, (TypeInfo?)null, null);
+
+    /// <summary>
+    /// Converts a cell with the column type in hand. A NUMERIC whose declared precision or
+    /// scale is wider than CLR decimal reads as text through GetValue: the decision is made
+    /// from the type, so even a small value in a wide column keeps the SQL representation.
+    /// </summary>
+    internal static object? ToObject(
+        Value? value, TypeInfo? columnType, H2DataFormatOptions? formats, bool detached = false)
+    {
+        if (columnType is not null && NumericTypeExceedsDecimal(columnType)
+            && value is not null and not ValueNull
+            && value.GetValueType() is Value.Numeric or Value.Decfloat)
+        {
+            return value.GetBigDecimal().ToPlainString();
+        }
+
+        return ToObject(value, formats, detached);
+    }
 
     /// <summary>
     /// Converts an engine value to the caller shape the connection configured.
@@ -734,6 +752,7 @@ internal static class H2ValueMapper
             Value.Smallint => typeof(short),
             Value.Integer => typeof(int),
             Value.Bigint => typeof(long),
+            Value.Numeric or Value.Decfloat when NumericTypeExceedsDecimal(type) => typeof(string),
             Value.Numeric or Value.Decfloat => typeof(decimal),
             Value.Real => typeof(float),
             Value.Double => typeof(double),
@@ -867,6 +886,17 @@ internal static class H2ValueMapper
     }
 
     /// <summary>
+    /// The typed getter rounds away digits past CLR decimal's scale. A magnitude that does
+    /// not fit in 96 bits is still an overflow: rounding cannot make a large number small.
+    /// </summary>
+    internal static decimal ToDecimalRounded(Value value)
+        => ToDecimal(value.GetBigDecimal(), roundExcessScale: true);
+
+    internal static bool NumericTypeExceedsDecimal(TypeInfo type)
+        => type.GetValueType() is Value.Numeric or Value.Decfloat
+            && (type.GetScale() > 28 || type.GetPrecision() > 29);
+
+    /// <summary>
     /// Builds a decimal out of a BigDecimal, exactly or not at all: a scale above 28 with
     /// significant digits past it, or 96 bits that do not fit, refuse with OverflowException
     /// rather than rounding quietly. Trailing zeros strip first, so a whole value with a
@@ -874,7 +904,9 @@ internal static class H2ValueMapper
     /// </summary>
     /// <param name="value">the BigDecimal</param>
     /// <returns>the decimal with the same value</returns>
-    private static decimal ToDecimalExact(BigDecimal value)
+    private static decimal ToDecimalExact(BigDecimal value) => ToDecimal(value, roundExcessScale: false);
+
+    private static decimal ToDecimal(BigDecimal value, bool roundExcessScale)
     {
         BigInteger unscaled = value.UnscaledValue;
         int scale = value.Scale;
@@ -909,8 +941,14 @@ internal static class H2ValueMapper
 
         if (scale > 28)
         {
-            throw new OverflowException(
-                "Cannot read " + value.ToPlainString() + " as Decimal: scale " + scale + " exceeds 28");
+            if (!roundExcessScale)
+            {
+                throw new OverflowException(
+                    "Cannot read " + value.ToPlainString() + " as Decimal: scale " + scale + " exceeds 28");
+            }
+
+            unscaled = RoundToDecimalScale(unscaled, scale - 28);
+            scale = 28;
         }
 
         // The magnitude is written little-endian into a fixed buffer: a decimal is at most
@@ -926,6 +964,20 @@ internal static class H2ValueMapper
         uint mid = Word(bytes, 4);
         uint hi = Word(bytes, 8);
         return new decimal(unchecked((int)lo), unchecked((int)mid), unchecked((int)hi), negative, (byte)scale);
+    }
+
+    private static BigInteger RoundToDecimalScale(BigInteger unscaled, int excess)
+    {
+        string digits = unscaled.ToString(CultureInfo.InvariantCulture);
+        if (excess >= digits.Length)
+        {
+            return excess == digits.Length && digits[0] >= '5' ? BigInteger.One : BigInteger.Zero;
+        }
+
+        int keep = digits.Length - excess;
+        BigInteger rounded = BigInteger.Parse(
+            digits.AsSpan(0, keep), NumberStyles.None, CultureInfo.InvariantCulture);
+        return digits[keep] >= '5' ? rounded + BigInteger.One : rounded;
     }
 
     private static uint Word(ReadOnlySpan<byte> bytes, int offset)

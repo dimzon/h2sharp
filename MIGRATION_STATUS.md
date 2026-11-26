@@ -16587,7 +16587,7 @@ CASE-части откачена. Возврат требует отдельно
 | Native | 98 | 0 | 8 |
 | Core | 6810 | 20 | 9 |
 
-TRX сравнён с baseline по именам: 19 новых тестов, удалений нет, `Passed → Failed`
+TRX сравнён с baseline по именам: 20 новых тестов, удалений нет, `Passed → Failed`
 нет, 20 исходных `HELP`/`CREATE ALIAS` дефектов без изменения причины.
 
 Provider gate повторён против локального движка через реализованный
@@ -16596,6 +16596,103 @@ Provider gate повторён против локального движка ч
 
 D-048 commentary актуализирован: upstream `f5c4ca73` исправил тот же
 ROW→ROW cast defect, поведение порта сохраняется.
+
+### Selective oracle: гибридный JVM-эталон выбранных фиксов (25 ноября 2026)
+
+Исполняемая проверка обновлена до третьего оракула: `H2_COMMIT.txt` остаётся
+каноническим исходным пином, `H2_UPSTREAM_AUDIT_COMMIT.txt` — полным upstream,
+а `H2_SELECTIVE_ORACLE_COMMIT.txt` =
+`9c8639574c46af3016fac7f02fa786e2a8c3557d` — пин H2 с ровно теми коммитами,
+которые перенесены в порт. Рецепт сборки и границы описаны в
+[`docs/SELECTIVE_ORACLE.md`](docs/SELECTIVE_ORACLE.md), сам процесс
+воспроизводится `tools/oracle/build-selective-oracle.sh`.
+
+Поверх собранного jar (`H2SHARP_REQUIRE_ORACLE=1`,
+`H2SHARP_REFERENCE_ROOT` → selective worktree) прогнан полный engine gate
+строго последовательно:
+
+| Набор | Passed | Failed | Skipped |
+|---|---:|---:|---:|
+| MvStore | 315 | 0 | 0 |
+| Data | 844 | 0 | 0 |
+| Engine | 9 | 0 | 0 |
+| SQL Specs | 983 | 0 | 25 |
+| Native | 98 | 0 | 8 |
+| Core | 6811 | 20 | 9 |
+
+Core получил один новый тест — `SelectiveOracleInfrastructureTests`.
+`UpstreamOracle=true` факты под этим корнем пропускаются: они требуют checkout
+`1a1ca49` и остаются в отдельном upstream-conformance job. 20 отказов Core —
+те же описанные выше `HELP`/`CREATE ALIAS` дефекты, без `Passed → Failed`.
+
+### EF compiled query array parameter: ADO-привязка `$args[n]` (25 ноября 2026)
+
+JVM-оракул показал, что сам H2 2.5 отвергает сырой `?1[1]` с `Unknown data type`
+(50004) — порт ведёт себя так же. Поэтому два помеченных провайдер-теста были не
+дефектом SQL-парсера, а следствием ADO-представления параметров EF compiled query.
+SQL-парсер не менялся.
+
+Исправление в ADO-слое: `H2ParameterRewriter` теперь потребляет `$name[n]`, запоминает
+нулевой-based индекс элемента и исключает скобки из rewriting; `H2Command` привязывает
+сам элемент массива как отдельный скалярный параметр. Это тот же слой, что и D-025
+named→indexed rewrite, без нового SQL AST.
+
+`CompiledQueryArrayParameterTests` (3 теста): именованный `$ARGS[1]` отдаёт элемент
+массива, сырой `$1[1]` остаётся запрещённым, и JVM-оракул подтверждает тот же отказ
+для `?1[1]`. Два теста `NorthwindCompiledQueryH2Test` сняты с `BlockedByPort`.
+
+Финальный gate поверх selective-оракула, строго последовательно:
+
+| Набор | Passed | Failed | Skipped |
+|---|---:|---:|---:|
+| MvStore | 315 | 0 | 0 |
+| Data | 844 | 0 | 0 |
+| Engine | 9 | 0 | 0 |
+| SQL Specs | 983 | 0 | 25 |
+| Native | 98 | 0 | 8 |
+| Core | 6814 | 20 | 9 |
+
+В первом прогоне Core один тест `TestStoreCoverage.ImmediateCloseAndCorruptedFile`
+упал из-за временной блокировки temp-файла; повторный прогон Core зелёный по этому
+тесту, 20 отказов — прежние `HELP`/`CREATE ALIAS` дефекты. Provider gate против
+локального движка: functional 10927/10927, model 325/325, unit 151/151 на net9 и
+net10; на тот момент `Category=BlockedByPort` оставил 3 теста: compliance planning и
+два decimal. Coverage после этой ADO-правки отдельно не переснимался.
+
+### Decimal вне диапазона CLR: контракт ADO и SQL-округление (26 ноября 2026)
+
+JVM-оракул подтвердил: H2 делит `DECIMAL` до scale 36 и JDBC возвращает `BigDecimal`
+с этим scale. CLR `decimal` — лишь подмножество `NUMERIC`; поэтому контракт ADO
+уточнён пользователем и зафиксирован так:
+
+* `GetDecimal()` всегда округляет избыточный scale до 28; величина, не помещающаяся
+  в 96 бит, по-прежнему даёт `OverflowException`;
+* `GetValue()` и `GetFieldType()` решают по **типу колонки**: `NUMERIC`/`DECFLOAT`
+  с precision > 29 или scale > 28 читаются как строка, даже если конкретное значение
+  маленькое;
+* провайдер оборачивает decimal-деление в `round(..., 28)`, чтобы EF получал обычный
+  `decimal` без сюрпризов; SQL Server и Npgsql не патчат деление — у их СУБД результат
+  укладывается в CLR decimal, у H2 нет.
+
+`DecimalScaleBoundaryTests` (4 теста, включая JVM-оракул), обновлённый
+`AdoMappingEdgeTests`, `DialectNumericTypeTests`, `H2ValueMapperBranchTests` и
+`H2ValueMapperTests` закрепляют новый контракт. Два decimal-теста
+`NorthwindSelectQueryH2Test` сняты с `BlockedByPort`; остался один compliance-тест.
+Полный gate после правки, строго последовательно:
+
+| Набор | Passed | Failed | Skipped |
+|---|---:|---:|---:|
+| MvStore | 315 | 0 | 0 |
+| Data | 844 | 0 | 0 |
+| Engine | 9 | 0 | 0 |
+| SQL Specs | 983 | 0 | 25 |
+| Native | 98 | 0 | 8 |
+| Core | 6818 | 20 | 9 |
+
+20 отказов Core — прежние `HELP`/`CREATE ALIAS` дефекты. Provider gate против
+локального движка: functional 10929/10929, model 325/325, unit 151/151 на net9 и
+net10; `Category=BlockedByPort` — один `H2ComplianceTest`. Coverage после контрактной
+правки не переснимался.
 
 Финальный merged Debug coverage (`artifacts/TestResults/upstream-s-final`, пять
 наборов одной сборки): **85636/90796 строк (94.3169%)**, **35304/38892 ветвей

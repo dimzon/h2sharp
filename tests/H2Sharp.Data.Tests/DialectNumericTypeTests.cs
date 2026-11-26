@@ -69,7 +69,7 @@ public sealed class DialectNumericTypeTests
             case "BIGINT": Dialect.AppendBigint(sql, null); type = typeof(long); break;
             case "REAL": Dialect.AppendReal(sql, null); type = typeof(float); break;
             case "DOUBLE PRECISION": Dialect.AppendDouble(sql, null); type = typeof(double); break;
-            default: Dialect.AppendNumeric(sql, null); type = typeof(decimal); break;
+            default: Dialect.AppendNumeric(sql, null); type = typeof(string); break;
         }
         using H2Connection connection = new("Data Source=dialect_null_" + Guid.NewGuid().ToString("N") + ";Storage=Memory");
         connection.Open();
