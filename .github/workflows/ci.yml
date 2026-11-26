@@ -208,3 +208,51 @@ jobs:
         with:
           name: upstream-conformance-results
           path: artifacts/upstream-conformance
+
+  selective-conformance:
+    name: Differential conformance vs selected upstream H2 fixes
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: false
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: global.json
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '25.0.4+7.0.LTS'
+
+      # A third, reproducible oracle: pinned H2 plus exactly the upstream commits
+      # that were ported. It is not an upstream revision and does not replace
+      # H2_COMMIT.txt or H2_UPSTREAM_AUDIT_COMMIT.txt.
+      - name: Build selective H2 oracle
+        run: bash tools/oracle/build-selective-oracle.sh artifacts/reference-selective
+
+      - name: Build selective H2 jar
+        working-directory: artifacts/reference-selective/h2
+        run: mvn -B -q -DskipTests package
+
+      - name: Restore
+        run: dotnet restore H2Sharp.sln
+
+      - name: Selective conformance tests
+        env:
+          H2SHARP_REQUIRE_ORACLE: '1'
+          H2SHARP_REFERENCE_ROOT: ${{ github.workspace }}/artifacts/reference-selective
+        run: >
+          dotnet test tests/H2Sharp.Tests/H2Sharp.Tests.csproj
+          --configuration Release
+          --filter "SelectiveOracle=true&Category!=BlockedByPort"
+          --logger "trx;LogFileName=selective-conformance.trx"
+          --results-directory artifacts/selective-conformance
+
+      - name: Upload selective conformance results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: selective-conformance-results
+          path: artifacts/selective-conformance
