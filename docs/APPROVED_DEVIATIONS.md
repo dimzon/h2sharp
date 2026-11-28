@@ -939,3 +939,27 @@ JSON-колонке по-прежнему есть JSON-строка (экран
 
 Регрессия: `H2JsonParameterValueTests` (документ против JSON-строки).
 Проверено: Debug-прогон `H2Sharp.Data.Tests`.
+
+### D-056. `H2ArrayParameterValue` — явный тип элемента SQL ARRAY
+
+Виза пользователя (2026-11-28): тот же principle, что D-055, для массивов.
+`byte[]` в ADO.NET неоднозначен — бинарная строка или массив байт/сбайтов;
+раньше выбор делался по `DbType.Byte`/`DbType.SByte`. Публичный абстрактный
+`H2ArrayParameterValue` несёт `Type ElementClrType` и `IEnumerable<object?>
+Values`; фабрики `Create(Type, IEnumerable)` / `Create<T>(IEnumerable<T>)`
+закрывают CLR-тип элемента; `TypeInfo` движка не выходит за ADO-границу
+по замечанию пользователя.
+
+Движок в `H2ValueMapper.ToValue` обрабатывает контейнер до общих case и
+сам переводит `ElementClrType` в `TypeInfo` через private `GetElementTypeInfo`
+и строит `ValueArray.Get(component, elements, provider)` — без вывода типа и
+без `DbType`-догадки. Последующая конвертация в тип колонки (`CastToValue`
+в конструкторе `ValueArray`, затем `ConvertForAssignTo` в `Column`) не меняется.
+Generic-обёртка живёт в провайдере EF Core и является internal.
+
+Голый `byte[]` с `DbType.Byte`/`SByte` сохраняет прежний путь как fallback
+для прямых ADO-вызовов.
+
+Отклонение от эталона: новый публичный тип в `H2Sharp.Data`, аналогично D-055.
+
+Регрессия: `H2SbyteArrayParameterTests` (оба варианта — с DbType и с wrapper).

@@ -98,6 +98,15 @@ internal static class H2ValueMapper
             // document, like JDBC setObject(value, H2Type.JSON). The wrapper owns the UTF-8
             // encoding, so the engine takes the bytes its ValueJson already stores.
             H2JsonParameterValue json => ValueJson.FromJson(json.GetUtf8Bytes()),
+            // Approved ADO.NET adaptation: an array wrapper carries its element type, so no
+            // DbType guess is needed to tell an array from VARBINARY.
+            H2ArrayParameterValue array => ToArrayValue(
+                array.Values,
+                GetElementTypeInfo(array.ElementClrType, null)
+                    ?? throw new InvalidOperationException(
+                        "No engine type for array element " + array.ElementClrType.Name),
+                null,
+                provider),
             // Approved ADO.NET adaptation: STJ values explicitly mean JSON documents,
             // like JDBC setObject(value, H2Type.JSON), not VARCHAR JSON-string scalars.
             JsonDocument document => ValueJson.FromJson(document.RootElement.GetRawText()),
@@ -128,6 +137,22 @@ internal static class H2ValueMapper
     // JDBC ValueToObjectConverter.arrayToValue converts each element then lets ValueArray
     // infer the common SQL type. The ADO.NET adapter also accepts CLR value arrays, lists,
     // and lazy IEnumerable values. strings and byte[] retain their scalar mappings above.
+    private static ValueArray ToArrayValue(
+        IEnumerable source, TypeInfo component, DbType? dbType, Engine.CastDataProvider? provider)
+    {
+        List<Value> values = [];
+        foreach (object? item in source)
+        {
+            values.Add(ToValue(item, dbType, provider));
+            if (values.Count > Engine.Constants.MaxArrayCardinality)
+            {
+                throw Message.DbException.GetValueTooLongException("ARRAY", "ARRAY", values.Count);
+            }
+        }
+
+        return ValueArray.Get(component, [.. values], provider);
+    }
+
     private static ValueArray ToArrayValue(IEnumerable source, DbType? dbType, Engine.CastDataProvider? provider)
     {
         if (source is Array array && array.Rank != 1)
