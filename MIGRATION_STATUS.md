@@ -16699,3 +16699,17 @@ net10; `Category=BlockedByPort` — один `H2ComplianceTest`. Coverage пос
 (90.7745%)**. Против baseline: строк +0.0118 п.п., ветвей +0.0471 п.п.
 Ненулевой exit coverage-прогона вызван только 20 уже зафиксированными
 `HELP`/`CREATE ALIAS` падениями Core; отчёт coverage после них создан полностью.
+
+### JSON-параметры провайдера EF Core (2026-11-28)
+
+По визе пользователя добавлен D-055: `H2JsonParameterValue` с единственным
+`byte[] GetUtf8Bytes()`. EF Core отдаёт сериализованный owned-документ строкой;
+провайдер оборачивает её в наследника контейнера, а движок в `H2ValueMapper`
+вызывает `ValueJson.FromJson(bytes)` и не создаёт JSON-строку вместо документа.
+Чтение переведено на `H2DataReader.GetStream` — `MemoryStream` поверх готовых
+UTF-8 байт без перекодировки. Все `MethodInfo`/`PropertyInfo` в маппингах
+переведены на `ExpressionMemberHelper` с typed lambda (проверка сигнатур на
+компиляции); динамический `clrType.GetConstructor(fields)` в row-value оставлен
+с пояснением: тип известен только в рантайме.
+
+Статус: реализовано, регрессия `H2JsonParameterValueTests`, gate прогоняется.

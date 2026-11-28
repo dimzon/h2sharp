@@ -94,6 +94,10 @@ internal static class H2ValueMapper
             byte[] bytes => dbType == DbType.Byte
                 ? ToArrayValue(bytes, null, provider)
                 : ValueVarbinary.Get(bytes),
+            // Approved ADO.NET adaptation: an explicit JSON wrapper means the value is a
+            // document, like JDBC setObject(value, H2Type.JSON). The wrapper owns the UTF-8
+            // encoding, so the engine takes the bytes its ValueJson already stores.
+            H2JsonParameterValue json => ValueJson.FromJson(json.GetUtf8Bytes()),
             // Approved ADO.NET adaptation: STJ values explicitly mean JSON documents,
             // like JDBC setObject(value, H2Type.JSON), not VARCHAR JSON-string scalars.
             JsonDocument document => ValueJson.FromJson(document.RootElement.GetRawText()),

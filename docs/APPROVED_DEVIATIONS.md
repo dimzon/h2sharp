@@ -914,3 +914,28 @@ equality разных строк длины 1024 — 44,9 → 0,746 µs. Hash/eq
 Регрессия: `ValueStringHashTests` (равенство, коллизии `Aa/BB` и `0O/10`, длинные
 строки, concurrent lazy hash).
 Проверено: `StringHashBench` и полный Release-прогон `Category!=BlockedByPort`.
+
+### D-055. `H2JsonParameterValue` — явная привязка JSON-документа
+
+Виза пользователя (2026-11-28): вместо type-hint на `H2Parameter` вводится
+публичный абстрактный контейнер `H2JsonParameterValue` с единственным методом
+`byte[] GetUtf8Bytes()`. Это .NET-адаптация эталонного `setObject(value,
+H2Type.JSON)`: JDBC явно называет целевой тип, а ADO.NET такого поля не имеет.
+
+Провайдер EF Core оборачивает строку документа, которую отдаёт EF, в наследника
+контейнера; движок в `H2ValueMapper.ToValue` видит `H2JsonParameterValue` до
+общих case и вызывает `ValueJson.FromJson(GetUtf8Bytes())`. Обычная `string` в
+JSON-колонке по-прежнему есть JSON-строка (экранированные кавычки) — двойного
+кодирования больше нет только при явном контейнере.
+
+Чтение идёт через `H2DataReader.GetStream`: движок отдаёт `MemoryStream` поверх
+уже нормализованных UTF-8 байт `ValueJson`, без перекодировки. EF требует
+именно `Stream`/`MemoryStream` в приватном `JsonShapingPreProcess`, поэтому
+`Span<byte>`/`ReadOnlyMemory<byte>` здесь неприменимы.
+
+Отклонение от эталона: новый публичный тип в `H2Sharp.Data`, которого нет в
+`org.h2`. Обоснование — ADO.NET-адаптация D-050; behavior эталона для SQL
+`JSON '...'` и строковых параметров не меняется.
+
+Регрессия: `H2JsonParameterValueTests` (документ против JSON-строки).
+Проверено: Debug-прогон `H2Sharp.Data.Tests`.
