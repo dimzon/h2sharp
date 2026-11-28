@@ -88,10 +88,10 @@ internal static class H2ValueMapper
             decimal m => ValueNumeric.Get(FromDecimal(m)),
             char c => ValueChar.Get(c.ToString()),
             string s => ValueVarchar.Get(s, provider),
-            // A byte[] parameter declared as DbType.Byte comes from an array mapping (byte
-            // is the element type): it is an SQL ARRAY of SMALLINT, not a binary string.
+            // A byte[] parameter declared as DbType.Byte or DbType.SByte comes from an array
+            // mapping (byte/sbyte is the element type): it is an SQL ARRAY, not a binary string.
             // The byte[] mapping declares DbType.Binary and keeps the binary reading.
-            byte[] bytes => dbType == DbType.Byte
+            byte[] bytes => dbType is DbType.Byte or DbType.SByte
                 ? ToArrayValue(bytes, null, provider)
                 : ValueVarbinary.Get(bytes),
             // Approved ADO.NET adaptation: an explicit JSON wrapper means the value is a

@@ -16713,3 +16713,8 @@ UTF-8 байт без перекодировки. Все `MethodInfo`/`PropertyI
 с пояснением: тип известен только в рантайме.
 
 Статус: реализовано, регрессия `H2JsonParameterValueTests`, gate прогоняется.
+
+Дополнительно исправлена ADO-привязка массивов: `byte[]` с `DbType.SByte`
+(элемент `sbyte` из EF-коллекций) теперь строит SQL ARRAY, а не VARBINARY —
+иначе H2 не мог присвоить значение колонке `TINYINT ARRAY`. Регрессия
+`H2SbyteArrayParameterTests`.
