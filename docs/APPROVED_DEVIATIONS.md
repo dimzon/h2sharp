@@ -986,4 +986,5 @@ The frozen `docs/grammar.html` stays untouched as the reference oracle.
 Regression: `LateralTableExpressionTests` and `LateralDerivedCorrelationTests`
 and `SplitQueryEngineTests` in `H2Sharp.Data.Tests` (CROSS, LEFT, correlated UNNEST,
 scalar/derived correlation, nested joins, multiple enclosing aliases, SELECT without
-FROM and stable LIMIT after a tied ORDER BY).
+FROM and LATERAL plain tables). Ties in ORDER BY remain implementation-dependent,
+as in the reference.

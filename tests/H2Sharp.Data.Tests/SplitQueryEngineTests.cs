@@ -44,7 +44,7 @@ public sealed class SplitQueryEngineTests
                 SELECT "o"."OrderID"
                 FROM "Orders" "o"
                 WHERE "o"."CustomerID" = "c"."CustomerID"
-                ORDER BY "c"."CustomerID" NULLS FIRST
+                ORDER BY "o"."OrderID" NULLS FIRST
                 LIMIT 5
             ) AS "o0"
             WHERE "c"."CustomerID" LIKE 'F%'
@@ -60,7 +60,7 @@ public sealed class SplitQueryEngineTests
                 SELECT "o"."OrderID"
                 FROM "Orders" "o"
                 WHERE "o"."CustomerID" = "c"."CustomerID"
-                ORDER BY "c"."CustomerID" NULLS FIRST
+                ORDER BY "o"."OrderID" NULLS FIRST
                 LIMIT 5
             ) AS "o0"
             INNER JOIN "Orders" "o1" ON "c"."CustomerID" = "o1"."CustomerID"
@@ -101,7 +101,7 @@ public sealed class SplitQueryEngineTests
             SELECT n.ID
             FROM C c CROSS JOIN LATERAL (
                 SELECT o.ID FROM O o WHERE o.CID = c.ID
-                ORDER BY c.ID NULLS FIRST LIMIT 5
+                ORDER BY o.ID NULLS FIRST LIMIT 5
             ) n
             WHERE c.ID LIKE 'F%'
             """;

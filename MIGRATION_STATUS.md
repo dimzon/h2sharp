@@ -16770,14 +16770,17 @@ names, self-join, LIMIT/OFFSET и несколько внешних aliases). П
 `ComplexNavigationsQueryH2Test` — 616/0, четыре TPC/TPT many-to-many suite —
 956 passed / 16 skipped.
 
-### Стабильный top-N при связанных ключах ORDER BY (2026-11-29)
+### Порядок строк и split-запросы (2026-11-29)
 
-`Utils.SortTopN` выбирал произвольное подмножество строк, когда все ключи
-сортировки равны: `ORDER BY` по константе из внешней строки с `LIMIT 5` давал
-разные пятерки между выполнениями. Это ломало split-запросы EF: первый запрос
-выбирал одни `OrderID`, второй загружал коллекцию по другим. Теперь top-N
-использует полную стабильную сортировку полного набора строк. Регрессия —
-`SplitQueryEngineTests` с точными SQL обоих split-команд.
+`Utils.SortTopN` сохранён в эталонном виде (partial quicksort + stable window):
+SQL не гарантирует порядок среди равных ключей, и人要 требовать от движка
+LINQ-стабильности было бы нечестно по отношению к H2 2.5. Причина падений
+split-тестов — недетерминированный `ORDER BY` самих тестов EF Core; баг-репорт
+заведён upstream: https://github.com/dotnet/efcore/issues/39848.
+
+В провайдере добавлены детерминирующие `ThenBy` в split include-тесты.
+Движковый тест `SplitQueryEngineTests` использует честный `ORDER BY o.OrderID`
+и проверяет оба SQL split-запроса.
 
 Также добавлен `LATERAL plain table` в парсер: провайдер выпускает
 `CROSS JOIN LATERAL "Table"`, когда DELETE/UPDATE-подзапрос не имеет аргументов.
