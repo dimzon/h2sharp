@@ -716,6 +716,10 @@ public class TableFilter : ColumnResolver
     public StringBuilder GetPlanSql(StringBuilder builder, bool isJoin, int sqlFlags)
     {
         if (isJoin) builder.Append(joinOuter ? "LEFT OUTER JOIN " : "INNER JOIN ");
+        // A lateral item keeps its keyword in the plan SQL: pushing index conditions into a
+        // derived table re-parses this text (DerivedTable.GetBestPlanItem), and a lost LATERAL
+        // would prepare the lateral's outer columns as unresolvable local ones (D-057).
+        if (IsLateral || table is DerivedTable { IsLateral: true }) builder.Append("LATERAL ");
         if (nestedJoin is not null)
         {
             StringBuilder nested = new();

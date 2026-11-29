@@ -978,7 +978,9 @@ Scope: `CROSS JOIN LATERAL (query) alias`,
 bodies that read several enclosing aliases, and a plain derived table nested
 in a LATERAL body reading the same lateral scope (bound at parse time and
 marked as reading an outer filter, so its plan never re-parses the query
-text). The
+text; lateral items keep their keyword in the plan SQL, so a re-parse of a
+derived table's plan text for index-condition pushdown reconstructs them).
+The
 arguments of a LATERAL table function are bound to the outer filter either
 at parse time (a preceding FROM item) or when the enclosing query maps its
 resolvers (the only FROM item). The inner query is mapped

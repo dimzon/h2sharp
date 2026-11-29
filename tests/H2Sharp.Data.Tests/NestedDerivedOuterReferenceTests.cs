@@ -55,6 +55,48 @@ public sealed class NestedDerivedOuterReferenceTests
         Assert.Equal([(1, 1000), (2, null)], rows);
     }
 
+    [Fact]
+    public void Grandparent_column_inside_nested_from_lateral_is_bound()
+    {
+        using H2Connection connection = new(
+            $"Data Source=nested_grandparent_{Guid.NewGuid():N};Storage=Memory");
+        connection.Open();
+        Execute(connection, "CREATE TABLE A(ID INT PRIMARY KEY)");
+        Execute(connection, "CREATE TABLE B(ID INT PRIMARY KEY, AID INT)");
+        Execute(connection, "CREATE TABLE C(ID INT PRIMARY KEY, BID INT)");
+        Execute(connection, "INSERT INTO A VALUES (1), (2)");
+        Execute(connection, "INSERT INTO B VALUES (10, 1), (20, 2)");
+        Execute(connection, "INSERT INTO C VALUES (100, 10), (200, 20)");
+
+        using DbCommand command = connection.CreateCommand();
+        command.CommandText = """
+            SELECT a.ID, d.CID
+            FROM A a
+            LEFT JOIN (
+                SELECT b.ID AS BID, b.AID, y.ID AS CID
+                FROM B b
+                LEFT JOIN LATERAL (
+                    SELECT x.ID
+                    FROM LATERAL (
+                        SELECT c.ID
+                        FROM C c
+                        WHERE b.ID = c.BID
+                    ) x
+                ) y ON TRUE
+            ) d ON a.ID = d.AID
+            ORDER BY a.ID
+            """;
+
+        List<(int, int?)> rows = [];
+        using DbDataReader reader = command.ExecuteReader();
+        while (reader.Read())
+        {
+            rows.Add((reader.GetInt32(0), reader.IsDBNull(1) ? null : reader.GetInt32(1)));
+        }
+
+        Assert.Equal([(1, 100), (2, 200)], rows);
+    }
+
     private static void Execute(H2Connection connection, string sql)
     {
         using DbCommand command = connection.CreateCommand();
