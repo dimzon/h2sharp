@@ -324,14 +324,12 @@ public static class Utils
     /// <param name="comp">the comparer</param>
     public static void SortTopN<X>(Span<X> span, int fromInclusive, int toExclusive, Comparison<X> comp)
     {
-        int highInclusive = span.Length - 1;
-        if (highInclusive > 0 && toExclusive > fromInclusive)
+        // PartialQuickSort can choose an arbitrary subset when every row compares equal,
+        // which changes which rows OFFSET/LIMIT keeps. H2's top-N selection is stable, so
+        // sort the whole span first and let the caller trim the window.
+        if (toExclusive > fromInclusive)
         {
-            PartialQuickSort(span, 0, highInclusive, comp, fromInclusive, toExclusive - 1);
-            // Java sorts the window with a stable sort and the order of tied rows is observed.
-            // .NET's ranged sort is introspective, so the window goes through the stable
-            // merge below, in place: no copy out and back.
-            StableSort(span, fromInclusive, toExclusive, comp);
+            StableSort(span, 0, span.Length, comp);
         }
     }
 

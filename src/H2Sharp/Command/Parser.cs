@@ -2576,7 +2576,9 @@ public sealed partial class Parser
             return ReadLateralFunctionTable(session, select, outer);
         }
 
-        throw GetSyntaxError();
+        // A LATERAL plain table is legal too; it has no body or arguments to bind, but
+        // the keyword still has to be consumed here (D-057).
+        return ReadTablePrimary(session, select);
     }
 
     /// <summary>

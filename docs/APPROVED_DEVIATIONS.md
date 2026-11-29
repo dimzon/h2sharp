@@ -973,8 +973,9 @@ there is no Java implementation to port and no JVM oracle for these statements.
 
 Scope: `CROSS JOIN LATERAL (query) alias`,
 `LEFT JOIN LATERAL (query) alias ON TRUE`, `CROSS JOIN LATERAL UNNEST(...)`,
-`FROM LATERAL UNNEST(...)` and `FROM LATERAL (query) alias` in correlated
-subqueries, including nested LATERAL bodies that read several enclosing aliases. The
+`FROM LATERAL UNNEST(...)` and `FROM LATERAL (query) alias`, `CROSS JOIN LATERAL table` and
+`FROM LATERAL table` in correlated subqueries, including nested LATERAL
+bodies that read several enclosing aliases. The
 arguments of a LATERAL table function are bound to the outer filter either
 at parse time (a preceding FROM item) or when the enclosing query maps its
 resolvers (the only FROM item). The inner query is mapped
@@ -983,5 +984,6 @@ caching and re-executed for every outer row by the existing join cursor.
 The frozen `docs/grammar.html` stays untouched as the reference oracle.
 
 Regression: `LateralTableExpressionTests` and `LateralDerivedCorrelationTests`
-in `H2Sharp.Data.Tests` (CROSS, LEFT, correlated UNNEST, scalar/derived correlation,
-nested joins, multiple enclosing aliases and SELECT without FROM).
+and `SplitQueryEngineTests` in `H2Sharp.Data.Tests` (CROSS, LEFT, correlated UNNEST,
+scalar/derived correlation, nested joins, multiple enclosing aliases, SELECT without
+FROM and stable LIMIT after a tied ORDER BY).
