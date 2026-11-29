@@ -3103,8 +3103,9 @@ public sealed partial class Parser
     /// <returns>the filter of the table</returns>
     private Tables.TableFilter ReadDerivedTable(SessionLocal session, Query.Select? select)
     {
+        bool lateralScope = lateralResolvers is { Count: > 0 };
         BitSet outerUsedParameters = OpenParametersScope();
-        Query.Query query = ParseQueryExpression();
+        Query.Query query = ParseQueryExpression(prepare: !lateralScope);
         List<Expressions.Parameter> queryParameters = CloseParametersScope(outerUsedParameters);
         Expect(Token.CloseParen, ")");
         string? alias = ReadFromAlias();
@@ -3128,8 +3129,24 @@ public sealed partial class Parser
             tableAlias = session.GetNextSystemIdentifier(sql);
         }
 
+        if (lateralScope)
+        {
+            // A derived table nested in a LATERAL body reads the lateral scope the body reads
+            // (D-057): the enclosing resolvers are bound before the query is prepared, and the
+            // result stays row-dependent, so it is rebuilt for every outer row.
+            foreach (Tables.ColumnResolver resolver in lateralResolvers!)
+            {
+                query.MapColumns(resolver, 1, outer: true);
+            }
+
+            query.Prepare();
+            query.DisableCache();
+            query.SetNeverLazy(true);
+        }
+
         Tables.Table table = query.ToTable(
-            tableAlias, columnTemplates, queryParameters, forCreateView: false, topQuery: select);
+            tableAlias, columnTemplates, queryParameters, forCreateView: false, topQuery: select,
+            lateral: lateralScope);
         Tables.TableFilter filter = new(
             session, table, tableAlias, rightsChecked: true, select, orderInFrom++, null);
         if (derivedColumnNames is not null)

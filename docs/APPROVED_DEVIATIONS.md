@@ -975,7 +975,10 @@ Scope: `CROSS JOIN LATERAL (query) alias`,
 `LEFT JOIN LATERAL (query) alias ON TRUE`, `CROSS JOIN LATERAL UNNEST(...)`,
 `FROM LATERAL UNNEST(...)` and `FROM LATERAL (query) alias`, `CROSS JOIN LATERAL table` and
 `FROM LATERAL table` in correlated subqueries, including nested LATERAL
-bodies that read several enclosing aliases. The
+bodies that read several enclosing aliases, and a plain derived table nested
+in a LATERAL body reading the same lateral scope (bound at parse time and
+marked as reading an outer filter, so its plan never re-parses the query
+text). The
 arguments of a LATERAL table function are bound to the outer filter either
 at parse time (a preceding FROM item) or when the enclosing query maps its
 resolvers (the only FROM item). The inner query is mapped
@@ -984,7 +987,9 @@ caching and re-executed for every outer row by the existing join cursor.
 The frozen `docs/grammar.html` stays untouched as the reference oracle.
 
 Regression: `LateralTableExpressionTests` and `LateralDerivedCorrelationTests`
-and `SplitQueryEngineTests` in `H2Sharp.Data.Tests` (CROSS, LEFT, correlated UNNEST,
+and `SplitQueryEngineTests` and `NestedDerivedOuterReferenceTests`
+in `H2Sharp.Data.Tests` (CROSS, LEFT, correlated UNNEST,
 scalar/derived correlation, nested joins, multiple enclosing aliases, SELECT without
-FROM and LATERAL plain tables). Ties in ORDER BY remain implementation-dependent,
+FROM and LATERAL plain tables, a grandparent column read from a derived table
+nested in a LATERAL body). Ties in ORDER BY remain implementation-dependent,
 as in the reference.
