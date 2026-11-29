@@ -178,6 +178,35 @@ public sealed class Select : Query
     /// </summary>
     private bool withTies = false;
 
+    private bool lateralPrepared;
+
+    internal IReadOnlyList<Tables.ColumnResolver> AllResolvers()
+    {
+        List<Tables.ColumnResolver> resolvers = [];
+        foreach (Tables.TableFilter f in topFilters)
+        {
+            AddResolver(f, resolvers);
+        }
+
+        return resolvers;
+    }
+
+    private static void AddResolver(Tables.TableFilter filter, List<Tables.ColumnResolver> resolvers)
+    {
+        resolvers.Add(filter);
+        Tables.TableFilter? nested = filter.GetNestedJoin();
+        if (nested is not null)
+        {
+            AddResolver(nested, resolvers);
+        }
+
+        Tables.TableFilter? join = filter.GetJoin();
+        if (join is not null)
+        {
+            AddResolver(join, resolvers);
+        }
+    }
+
     /// <inheritdoc/>
     public override void SetWithTies(bool withTies) => this.withTies = withTies;
 
@@ -408,6 +437,11 @@ public sealed class Select : Query
     /// <inheritdoc/>
     public override void MapColumns(ColumnResolver resolver, int level, bool outer)
     {
+        if (outer)
+        {
+            IsCorrelated = true;
+        }
+
         foreach (Expression e in expressions)
         {
             e.MapColumns(resolver, level, Expression.MapInitial);
@@ -976,7 +1010,9 @@ public sealed class Select : Query
 
         for (int i = 0; i < expressions.Count; i++)
         {
-            expressions[i] = expressions[i].Optimize(session);
+            expressions[i] = IsLateral && expressions[i] is ExpressionColumn { IsMapped: false }
+                ? expressions[i]
+                : expressions[i].Optimize(session);
         }
 
         if (sort is not null)
@@ -984,7 +1020,7 @@ public sealed class Select : Query
             CleanupOrder(expressions);
         }
 
-        if (condition is not null)
+        if (condition is not null && (!IsLateral || OuterMappingComplete))
         {
             condition = condition.OptimizeCondition(session);
         }
@@ -1001,6 +1037,39 @@ public sealed class Select : Query
         }
 
         expressionArray = [.. expressions];
+    }
+
+    /// <inheritdoc/>
+    public override void PrepareLateral()
+    {
+        if (lateralPrepared)
+        {
+            return;
+        }
+
+        lateralPrepared = true;
+        OuterMappingComplete = true;
+        if (LateralResolvers is not null)
+        {
+            foreach (Tables.ColumnResolver resolver in LateralResolvers)
+            {
+                MapColumns(resolver, 1, outer: true);
+            }
+        }
+
+        for (int i = 0; i < expressions.Count; i++)
+        {
+            expressions[i] = expressions[i].Optimize(session);
+        }
+
+        if (condition is not null)
+        {
+            condition = condition.OptimizeCondition(session);
+        }
+
+        expressionArray = [.. expressions];
+        PreparePlan(GetSession(), null);
+        isPrepared = true;
     }
 
     /// <summary>
@@ -1041,7 +1110,15 @@ public sealed class Select : Query
     /// </remarks>
     public override ResultInterface? Run(long limit, ResultTarget? target)
     {
-        DisableLazyForJoinSubqueries(topTableFilter!);
+        if (NeedsOuterMapping)
+        {
+            PrepareLateral();
+        }
+
+        if (topTableFilter is not null)
+        {
+            DisableLazyForJoinSubqueries(topTableFilter);
+        }
 
         long offset;
         long fetch;
@@ -1066,9 +1143,12 @@ public sealed class Select : Query
         LocalResult? result = needResult
             ? new LocalResult(session, array, visibleColumnCount, resultWidth) : null;
         ResultTarget to = result ?? target!;
-        topTableFilter!.StartQuery(session);
-        topTableFilter.Reset();
-        topTableFilter.Lock(session);
+        if (topTableFilter is not null)
+        {
+            topTableFilter.StartQuery(session);
+            topTableFilter.Reset();
+            topTableFilter.Lock(session);
+        }
         // A percentage is a share of the rows the query produces, so the walk cannot stop at
         // the percentage as if it were a row count: it reads everything and the result trims
         // to the share (reference: quickOffset is NO for a percentage, and the limit passed
@@ -1622,7 +1702,30 @@ public sealed class Select : Query
         /// <inheritdoc/>
         protected override Value?[]? FetchNextRow()
         {
-            TableFilter top = select.topTableFilter!;
+            TableFilter? top = select.topTableFilter;
+            if (top is null)
+            {
+                if (rowNumber != 0)
+                {
+                    return null;
+                }
+
+                select.SetCurrentRowNumber(1);
+                if (!(forUpdate ? select.IsConditionMetForUpdate() : select.IsConditionMet()))
+                {
+                    return null;
+                }
+
+                ++rowNumber;
+                Value?[] row = new Value?[columnCount];
+                for (int i = 0; i < columnCount; i++)
+                {
+                    row[i] = expressions[i].GetValue(select.GetSession());
+                }
+
+                return row;
+            }
+
             while (top.Next())
             {
                 select.SetCurrentRowNumber(rowNumber + 1);

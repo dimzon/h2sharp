@@ -714,6 +714,38 @@ public abstract class Query : Prepared
     }
 
     /// <summary>
+    /// Whether this query is the body of a LATERAL derived table (D-057).
+    /// </summary>
+    public bool IsLateral { get; set; }
+
+    /// <summary>
+    /// Whether outer columns are bound by the enclosing query rather than by the parser.
+    /// </summary>
+    public bool NeedsOuterMapping { get; set; }
+
+    /// <summary>
+    /// Whether all outer columns of a LATERAL body have been bound.
+    /// </summary>
+    public bool OuterMappingComplete { get; set; }
+
+    /// <summary>
+    /// Whether this query reads columns from an enclosing query.
+    /// </summary>
+    public bool IsCorrelated { get; set; }
+
+    /// <summary>
+    /// Enclosing resolvers used to finish a deferred LATERAL body (D-057).
+    /// </summary>
+    internal List<Tables.ColumnResolver>? LateralResolvers { get; set; }
+
+    /// <summary>
+    /// Optimizes expressions left unoptimized while their outer columns were unbound.
+    /// </summary>
+    public virtual void PrepareLateral()
+    {
+    }
+
+    /// <summary>
     /// The order by list, or null when the query has none. The parser fills it; preparing
     /// the expressions turns it into <see cref="sort"/> and drops it.
     /// </summary>

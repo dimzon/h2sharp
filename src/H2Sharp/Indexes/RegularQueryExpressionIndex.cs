@@ -269,6 +269,11 @@ public sealed class RegularQueryExpressionIndex : QueryExpressionIndex, SpatialI
             }
         }
 
+        if (GetTable() is DerivedTable { IsLateral: true })
+        {
+            query.DisableCache();
+        }
+
         return new QueryExpressionCursor(this, query.Run(0), first, last);
     }
 

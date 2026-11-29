@@ -972,8 +972,9 @@ deviation: H2 2.5 has no `LATERAL` token in its parser or frozen grammar, so
 there is no Java implementation to port and no JVM oracle for these statements.
 
 Scope: `CROSS JOIN LATERAL (query) alias`,
-`LEFT JOIN LATERAL (query) alias ON TRUE`, `CROSS JOIN LATERAL UNNEST(...)`
-and `FROM LATERAL UNNEST(...)` in a correlated scalar subquery. The
+`LEFT JOIN LATERAL (query) alias ON TRUE`, `CROSS JOIN LATERAL UNNEST(...)`,
+`FROM LATERAL UNNEST(...)` and `FROM LATERAL (query) alias` in correlated
+subqueries, including nested LATERAL bodies that read several enclosing aliases. The
 arguments of a LATERAL table function are bound to the outer filter either
 at parse time (a preceding FROM item) or when the enclosing query maps its
 resolvers (the only FROM item). The inner query is mapped
@@ -981,5 +982,6 @@ to the outer filter, prepared after that binding, disabled from result
 caching and re-executed for every outer row by the existing join cursor.
 The frozen `docs/grammar.html` stays untouched as the reference oracle.
 
-Regression: `LateralTableExpressionTests` in `H2Sharp.Data.Tests`
-(four cases: CROSS, LEFT, correlated UNNEST, scalar correlated UNNEST).
+Regression: `LateralTableExpressionTests` and `LateralDerivedCorrelationTests`
+in `H2Sharp.Data.Tests` (CROSS, LEFT, correlated UNNEST, scalar/derived correlation,
+nested joins, multiple enclosing aliases and SELECT without FROM).

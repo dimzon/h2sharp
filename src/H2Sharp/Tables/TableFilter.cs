@@ -30,6 +30,7 @@
 using System;
 using System.Text;
 using System.Collections.Generic;
+using H2Sharp.Command.Query;
 using H2Sharp.Engine;
 using H2Sharp.Message;
 using H2Sharp.Expressions;
@@ -1181,7 +1182,10 @@ public class TableFilter : ColumnResolver
     /// </remarks>
     internal void OptimizeFullCondition()
     {
-        if (!joinOuter && fullCondition is not null)
+        if (!joinOuter && fullCondition is not null
+            && fullCondition is not PredicateWithSubquery
+            && select?.IsLateral != true
+            && select?.IsCorrelated != true)
         {
             fullCondition.AddFilterConditions(this);
             if (nestedJoin is not null)
@@ -1418,6 +1422,11 @@ public class TableFilter : ColumnResolver
         if (IsLateral && table is FunctionTable functionTable)
         {
             functionTable.GetFunction().MapColumns(resolver, level);
+        }
+
+        if (table is DerivedTable { IsLateral: true } derived && derived.GetQuery().NeedsOuterMapping)
+        {
+            derived.GetQuery().MapColumns(resolver, level, outer);
         }
 
         if (joinCondition is not null)

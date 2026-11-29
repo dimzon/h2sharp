@@ -468,6 +468,8 @@ public sealed partial class Parser
     /// </summary>
     private int orderInFrom;
 
+    private List<Tables.ColumnResolver>? lateralResolvers;
+
     /// <summary>
     /// The parameters read so far, in the order their placeholders appear.
     /// </summary>
@@ -2428,8 +2430,11 @@ public sealed partial class Parser
     /// <param name="select">the select the table belongs to</param>
     /// <returns>the filter of the table the join chain starts at</returns>
     private Tables.TableFilter ReadTableReference(SessionLocal session, Query.Select? select)
+        => ReadTableReferenceJoins(session, select, ReadTablePrimary(session, select));
+
+    private Tables.TableFilter ReadTableReferenceJoins(
+        SessionLocal session, Query.Select? select, Tables.TableFilter top)
     {
-        Tables.TableFilter top = ReadTablePrimary(session, select);
         Tables.TableFilter last = top;
         Tables.TableFilter join;
         while (true)
@@ -2544,6 +2549,20 @@ public sealed partial class Parser
     /// </summary>
     private Tables.TableFilter ReadLateralRight(SessionLocal session, Query.Select? select, Tables.TableFilter outer)
     {
+        List<Tables.ColumnResolver>? savedResolvers = lateralResolvers;
+        lateralResolvers = MergeResolvers(savedResolvers, CollectResolvers(outer));
+        try
+        {
+            return ReadLateralRightCore(session, select, outer);
+        }
+        finally
+        {
+            lateralResolvers = savedResolvers;
+        }
+    }
+
+    private Tables.TableFilter ReadLateralRightCore(SessionLocal session, Query.Select? select, Tables.TableFilter outer)
+    {
         ExpectWord("LATERAL");
         if (CurrentType == Token.OpenParen)
         {
@@ -2590,6 +2609,39 @@ public sealed partial class Parser
         return ReadCorrelation(filter);
     }
 
+    private static List<Tables.ColumnResolver> MergeResolvers(
+        List<Tables.ColumnResolver>? first, List<Tables.ColumnResolver> second)
+    {
+        List<Tables.ColumnResolver> result = first is null ? [] : [.. first];
+        foreach (Tables.ColumnResolver resolver in second)
+        {
+            if (!result.Contains(resolver))
+            {
+                result.Add(resolver);
+            }
+        }
+
+        return result;
+    }
+
+    private static List<Tables.ColumnResolver> CollectResolvers(Tables.TableFilter filter)
+    {
+        List<Tables.ColumnResolver> resolvers = [filter];
+        Tables.TableFilter? nested = filter.GetNestedJoin();
+        if (nested is not null)
+        {
+            resolvers.AddRange(CollectResolvers(nested));
+        }
+
+        Tables.TableFilter? join = filter.GetJoin();
+        if (join is not null)
+        {
+            resolvers.AddRange(CollectResolvers(join));
+        }
+
+        return resolvers;
+    }
+
     /// <summary>
     /// Reads a derived table whose query can read the columns of the table it joins to.
     /// Unlike a plain derived table, the query is prepared only after its outer columns
@@ -2600,7 +2652,8 @@ public sealed partial class Parser
     /// <param name="select">the select the table belongs to</param>
     /// <param name="outer">the filter the query reads from</param>
     /// <returns>the filter of the lateral table</returns>
-    private Tables.TableFilter ReadLateralTable(SessionLocal session, Query.Select? select, Tables.TableFilter outer)
+    private Tables.TableFilter ReadLateralTable(
+        SessionLocal session, Query.Select? select, Tables.TableFilter? outer)
     {
         Expect(Token.OpenParen, "(");
 
@@ -2609,10 +2662,32 @@ public sealed partial class Parser
         List<Expressions.Parameter> queryParameters = CloseParametersScope(outerUsedParameters);
         Expect(Token.CloseParen, ")");
 
-        query.MapColumns(outer, 1, outer: true);
-        query.Prepare();
+        query.IsLateral = true;
+        query.NeedsOuterMapping = outer is null;
+        if (outer is null && select is not null)
+        {
+            query.LateralResolvers = select.LateralResolvers is { Count: > 0 }
+                ? select.LateralResolvers
+                : lateralResolvers is { Count: > 0 }
+                    ? lateralResolvers
+                    : [.. select.AllResolvers()];
+        }
+
+        if (outer is not null)
+        {
+            foreach (Tables.ColumnResolver resolver in lateralResolvers ?? CollectResolvers(outer))
+            {
+                query.MapColumns(resolver, 1, outer: true);
+            }
+
+            query.OuterMappingComplete = true;
+            query.Prepare();
+        }
+
         query.DisableCache();
         query.SetNeverLazy(true);
+        select?.DisableCache();
+        select?.SetNeverLazy(true);
 
         string? alias = ReadFromAlias();
         List<string>? derivedColumnNames = null;
@@ -5674,10 +5749,13 @@ public sealed partial class Parser
                 Tables.TableFilter top;
                 if (IsWord("LATERAL", consume: false, addExpected: false))
                 {
-                    // A LATERAL table function can be the only FROM item of a correlated
-                    // subquery; its argument is bound later by the enclosing query (D-057).
+                    // A LATERAL item can be the only FROM item of a correlated subquery;
+                    // its outer columns are bound later by the enclosing query (D-057).
                     Read();
-                    top = ReadLateralFunctionTable(current, select, outer: null);
+                    top = CurrentType == Token.OpenParen
+                        ? ReadLateralTable(current, select, outer: null)
+                        : ReadLateralFunctionTable(current, select, outer: null);
+                    top = ReadTableReferenceJoins(current, select, top);
                 }
                 else
                 {

@@ -76,6 +76,11 @@ public sealed class DerivedTable : QueryExpressionTable
     /// <inheritdoc/>
     public override Query? GetTopQuery() => topQuery;
 
+    /// <summary>
+    /// Whether the derived table reads an enclosing row (D-057).
+    /// </summary>
+    public bool IsLateral => lateral;
+
     /// <inheritdoc/>
     public override bool IsQueryComparable()
         => base.IsQueryComparable()
@@ -94,10 +99,14 @@ public sealed class DerivedTable : QueryExpressionTable
         Command.Query.AllColumnsForPlan? allColumnsSet,
         bool isSelectCommand)
     {
-        // Re-parsing querySql would lose the binding to the outer filter (D-057).
+        // Re-parsing querySql or asking an unprepared LATERAL query for its cost would
+        // lose the binding to the outer filter (D-057).
         if (lateral)
         {
-            return base.GetBestPlanItem(session, masks, filters, filter, sortOrder, allColumnsSet, isSelectCommand);
+            PlanItem lateralItem = new();
+            lateralItem.SetIndex(GetScanIndex(session));
+            lateralItem.Cost = 1;
+            return lateralItem;
         }
 
         bool hasMask = false;

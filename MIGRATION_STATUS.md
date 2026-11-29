@@ -16754,3 +16754,18 @@ alias ON TRUE`, когда подзапрос читает колонки пре
 
 Регрессия: `LateralTableExpressionTests` (CROSS и LEFT, включая строку без
 совпадений). Оракула JVM нет: эталон отказывает в таком SQL.
+
+### Вложенные LATERAL derived tables и коррелированные подзапросы (2026-11-29)
+
+Доработан D-057: `FROM LATERAL (query)` теперь читается и в скалярном подзапросе,
+а вложенные LATERAL-тела получают весь цепочку внешних resolver, а не только
+непосредственный LEFT-элемент. Парсер объединяет resolver-цепочки, откладывает
+`PreparePlan` для `FROM LATERAL`, пока внешние колонки не связаны, и запрещает
+кэш результата на каждый внешний ряд. Условия коррелированных подзапросов не
+спускаются в table filter до позиционирования строки; `SELECT` без FROM
+вычисляет выражения один раз.
+
+Регрессия: `LateralDerivedCorrelationTests` (включая точную форму EF с quoted
+names, self-join, LIMIT/OFFSET и несколько внешних aliases). После исправления
+`ComplexNavigationsQueryH2Test` — 616/0, четыре TPC/TPT many-to-many suite —
+956 passed / 16 skipped.
