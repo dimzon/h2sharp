@@ -35,6 +35,8 @@ public sealed class DerivedTable : QueryExpressionTable
 {
     private readonly Query? topQuery;
 
+    private readonly bool lateral;
+
     private readonly string querySql;
 
     private readonly List<Parameter>? originalParameters;
@@ -49,16 +51,19 @@ public sealed class DerivedTable : QueryExpressionTable
     /// <param name="columnTemplates">the names the statement gave the columns, or null</param>
     /// <param name="query">the query the rows come from</param>
     /// <param name="topQuery">the query the table is a part of, or null</param>
+    /// <param name="lateral">whether the table reads an outer filter (D-057)</param>
     public DerivedTable(
         SessionLocal session,
         string name,
         Column[]? columnTemplates,
         Query query,
-        Query? topQuery)
+        Query? topQuery,
+        bool lateral = false)
         : base(session.GetDatabase().GetMainSchema(), name)
     {
         SetTemporary(true);
         this.topQuery = topQuery;
+        this.lateral = lateral;
         query.PrepareExpressions();
         querySql = query.GetPlanSql(HasSql.DefaultSqlFlags);
         originalParameters = query.GetParameters();
@@ -89,6 +94,12 @@ public sealed class DerivedTable : QueryExpressionTable
         Command.Query.AllColumnsForPlan? allColumnsSet,
         bool isSelectCommand)
     {
+        // Re-parsing querySql would lose the binding to the outer filter (D-057).
+        if (lateral)
+        {
+            return base.GetBestPlanItem(session, masks, filters, filter, sortOrder, allColumnsSet, isSelectCommand);
+        }
+
         bool hasMask = false;
         if (masks is not null)
         {

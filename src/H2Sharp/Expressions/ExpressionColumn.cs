@@ -328,6 +328,12 @@ public sealed class ExpressionColumn : Expression
         }
     }
 
+    /// <summary>
+    /// Whether this column has already been bound to a resolver. A LATERAL table-function
+    /// argument may still be unbound while the function builds its column template (D-057).
+    /// </summary>
+    public bool IsMapped => columnResolver is not null;
+
     // Reference: ExpressionColumn.mapColumn(resolver, col, level). The first binding wins;
     // another binding is ambiguous only at the same level, not in an enclosing query.
     private void MapColumn(ColumnResolver resolver, Column found, int level)

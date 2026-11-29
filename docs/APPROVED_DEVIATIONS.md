@@ -963,3 +963,23 @@ Generic-обёртка живёт в провайдере EF Core и являе�
 Отклонение от эталона: новый публичный тип в `H2Sharp.Data`, аналогично D-055.
 
 Регрессия: `H2SbyteArrayParameterTests` (оба варианта — с DbType и с wrapper).
+
+### D-057. `LATERAL` table expressions (added by user request, 2026-11-29)
+
+The user explicitly asked to add LATERAL to the C# engine and cover it with
+engine tests, then use it from the EF Core provider. This is a deliberate
+deviation: H2 2.5 has no `LATERAL` token in its parser or frozen grammar, so
+there is no Java implementation to port and no JVM oracle for these statements.
+
+Scope: `CROSS JOIN LATERAL (query) alias`,
+`LEFT JOIN LATERAL (query) alias ON TRUE`, `CROSS JOIN LATERAL UNNEST(...)`
+and `FROM LATERAL UNNEST(...)` in a correlated scalar subquery. The
+arguments of a LATERAL table function are bound to the outer filter either
+at parse time (a preceding FROM item) or when the enclosing query maps its
+resolvers (the only FROM item). The inner query is mapped
+to the outer filter, prepared after that binding, disabled from result
+caching and re-executed for every outer row by the existing join cursor.
+The frozen `docs/grammar.html` stays untouched as the reference oracle.
+
+Regression: `LateralTableExpressionTests` in `H2Sharp.Data.Tests`
+(four cases: CROSS, LEFT, correlated UNNEST, scalar correlated UNNEST).

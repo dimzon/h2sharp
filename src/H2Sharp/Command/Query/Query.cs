@@ -687,13 +687,15 @@ public abstract class Query : Prepared
     /// <param name="parameters">the parameters of this table's query</param>
     /// <param name="forCreateView">whether the table is made for a view</param>
     /// <param name="topQuery">the query the table is a part of, or null</param>
+    /// <param name="lateral">whether the table is the right side of a LATERAL join (D-057)</param>
     /// <returns>the table</returns>
     public virtual Tables.Table ToTable(
         string alias,
         Tables.Column[]? columnTemplates,
         List<Parameter> parameters,
         bool forCreateView,
-        Query? topQuery)
+        Query? topQuery,
+        bool lateral = false)
     {
         SetParameterList(new List<Parameter>(parameters));
         if (!checkInit)
@@ -707,7 +709,8 @@ public abstract class Query : Prepared
             alias,
             columnTemplates,
             this,
-            topQuery);
+            topQuery,
+            lateral);
     }
 
     /// <summary>

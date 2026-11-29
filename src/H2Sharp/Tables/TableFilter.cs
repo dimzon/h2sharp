@@ -867,6 +867,13 @@ public class TableFilter : ColumnResolver
     }
 
     /// <summary>
+    /// Whether this filter is the right-hand side of a LATERAL join (D-057). Such a filter
+    /// must stay attached to the outer filter it reads from; the optimizer cannot move it
+    /// in front of that row.
+    /// </summary>
+    public bool IsLateral { get; set; }
+
+    /// <summary>
     /// Get the order number (index) of this table filter in the "from" clause of the query.
     /// </summary>
     /// <returns>the index (0, 1, 2,...)</returns>
@@ -1406,6 +1413,11 @@ public class TableFilter : ColumnResolver
         if (!outer && joinOuter)
         {
             return;
+        }
+
+        if (IsLateral && table is FunctionTable functionTable)
+        {
+            functionTable.GetFunction().MapColumns(resolver, level);
         }
 
         if (joinCondition is not null)

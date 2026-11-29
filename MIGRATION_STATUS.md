@@ -16738,3 +16738,19 @@ UTF-8 байт без перекодировки. Все `MethodInfo`/`PropertyI
 `TPCInheritanceQueryH2Test` видели лишнего зверя после
 `Setting_foreign_key_to_a_different_type_throws`. Регрессия —
 `DataChangeDeltaTableAtomicityTests`; провайдерская — `H2TpcSaveChangesAtomicityTest`.
+
+### LATERAL table expressions (D-057, 2026-11-29)
+
+По прямой просьбе пользователя в движок добавлен SQL-стандартный `LATERAL`,
+которого нет в H2 2.5 и в эталонном Java-коде. Это зафиксировано как D-057 в
+`docs/APPROVED_DEVIATIONS.md`; замороженная грамматика не менялась.
+
+Поддержаны `CROSS JOIN LATERAL (query) alias` и `LEFT JOIN LATERAL (query)
+alias ON TRUE`, когда подзапрос читает колонки предыдущего table filter.
+Парсер читает подзапрос без `Prepare()`, связывает его колонки с внешним
+фильтром до prepare, отключает кэш и lazy-переиспользование, а `DerivedTable`
+не делает pushdown через повторный разбор SQL — иначе связь с внешней строкой
+потерялась бы. Фильтр помечается `IsLateral` и не сплющивается в отдельный FROM.
+
+Регрессия: `LateralTableExpressionTests` (CROSS и LEFT, включая строку без
+совпадений). Оракула JVM нет: эталон отказывает в таком SQL.

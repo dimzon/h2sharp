@@ -99,7 +99,7 @@ public sealed class TableValueConstructor : Query
 
     /// <inheritdoc/>
     public override Tables.Table ToTable(string alias, Tables.Column[]? columnTemplates,
-        List<Parameter> parameters, bool forCreateView, Query? topQuery)
+        List<Parameter> parameters, bool forCreateView, Query? topQuery, bool lateral = false)
     {
         // Reference: an unordered constructor with no offset or fetch is the table it already
         // built, not a derived table over itself.
@@ -108,7 +108,7 @@ public sealed class TableValueConstructor : Query
             return table;
         }
 
-        return base.ToTable(alias, columnTemplates, parameters, forCreateView, topQuery);
+        return base.ToTable(alias, columnTemplates, parameters, forCreateView, topQuery, lateral);
     }
 
     /// <inheritdoc/>

@@ -2454,7 +2454,7 @@ public sealed partial class Parser
                         Read();
                         _ = IsWord("OUTER");
                         Expect(ParserUtil.Join, "JOIN");
-                        join = ReadTableReference(session, select);
+                        join = ReadJoinReference(session, select, top);
                         Expressions.Expression? on = ReadJoinSpecification(top, join, rightJoin: false);
                         AddJoin(top, join, outer: true, on);
                         break;
@@ -2464,7 +2464,7 @@ public sealed partial class Parser
                     {
                         Read();
                         Expect(ParserUtil.Join, "JOIN");
-                        join = ReadTableReference(session, select);
+                        join = ReadJoinReference(session, select, top);
                         Expressions.Expression? on = ReadJoinSpecification(top, join, rightJoin: false);
                         AddJoin(top, join, outer: false, on);
                         break;
@@ -2473,7 +2473,7 @@ public sealed partial class Parser
                 case ParserUtil.Join:
                     {
                         Read();
-                        join = ReadTableReference(session, select);
+                        join = ReadJoinReference(session, select, top);
                         Expressions.Expression? on = ReadJoinSpecification(top, join, rightJoin: false);
                         AddJoin(top, join, outer: false, on);
                         break;
@@ -2483,7 +2483,7 @@ public sealed partial class Parser
                     {
                         Read();
                         Expect(ParserUtil.Join, "JOIN");
-                        join = ReadTablePrimary(session, select);
+                        join = ReadJoinPrimary(session, select, top);
                         AddJoin(top, join, outer: false, null);
                         break;
                     }
@@ -2513,6 +2513,139 @@ public sealed partial class Parser
 
             last = join;
         }
+    }
+
+    /// <summary>
+    /// Reads the right-hand side of a join. LATERAL (D-057) is an explicitly approved
+    /// deviation: the reference H2 2.5 grammar has no such word.
+    /// </summary>
+    /// <param name="session">the session</param>
+    /// <param name="select">the select the join belongs to</param>
+    /// <param name="outer">the left-hand filter the lateral query may read</param>
+    /// <returns>the filter of the joined table</returns>
+    private Tables.TableFilter ReadJoinPrimary(SessionLocal session, Query.Select? select, Tables.TableFilter outer)
+        => IsWord("LATERAL", consume: false, addExpected: false)
+            ? ReadLateralRight(session, select, outer)
+            : ReadTablePrimary(session, select);
+
+    /// <summary>
+    /// Reads the right-hand side of a JOIN chain. Non-lateral chains keep their recursive
+    /// FROM parsing so that "A JOIN B LEFT JOIN C ON ... ON ..." stays valid (D-057).
+    /// </summary>
+    private Tables.TableFilter ReadJoinReference(SessionLocal session, Query.Select? select, Tables.TableFilter outer)
+        => IsWord("LATERAL", consume: false, addExpected: false)
+            ? ReadLateralRight(session, select, outer)
+            : ReadTableReference(session, select);
+
+    /// <summary>
+    /// Reads what follows LATERAL: either a derived query or a table function such as UNNEST
+    /// (D-057). The function's arguments are bound to the outer filter before optimization,
+    /// which is what makes a correlated UNNEST possible.
+    /// </summary>
+    private Tables.TableFilter ReadLateralRight(SessionLocal session, Query.Select? select, Tables.TableFilter outer)
+    {
+        ExpectWord("LATERAL");
+        if (CurrentType == Token.OpenParen)
+        {
+            return ReadLateralTable(session, select, outer);
+        }
+
+        if (IsWord("UNNEST", consume: false)
+            || IsWord("TABLE", consume: false)
+            || IsWord("TABLE_DISTINCT", consume: false))
+        {
+            return ReadLateralFunctionTable(session, select, outer);
+        }
+
+        throw GetSyntaxError();
+    }
+
+    /// <summary>
+    /// Reads a table-valued function whose arguments read the outer filter, as in
+    /// LATERAL UNNEST(t.Arr) WITH ORDINALITY (D-057).
+    /// </summary>
+    private Tables.TableFilter ReadLateralFunctionTable(
+        SessionLocal session, Query.Select? select, Tables.TableFilter? outer)
+    {
+        string name = Current.AsIdentifier!;
+        Read();
+        Read();
+        Expressions.Functions.Table.ArrayTableFunction function =
+            name.Equals("UNNEST", StringComparison.OrdinalIgnoreCase)
+                ? ReadUnnestFunction()
+                : ReadTableFunction(name.Equals("TABLE", StringComparison.OrdinalIgnoreCase)
+                    ? Expressions.Functions.Table.ArrayTableFunction.Table
+                    : Expressions.Functions.Table.ArrayTableFunction.TableDistinct);
+        function.IsLateral = true;
+        if (outer is not null)
+        {
+            function.MapColumns(outer, 1);
+        }
+
+        Tables.FunctionTable table = new(session.GetCurrentSchema(), session, function);
+        Tables.TableFilter filter = new(session, table, alias: null, true, select, orderInFrom++, null)
+        {
+            IsLateral = true,
+        };
+        return ReadCorrelation(filter);
+    }
+
+    /// <summary>
+    /// Reads a derived table whose query can read the columns of the table it joins to.
+    /// Unlike a plain derived table, the query is prepared only after its outer columns
+    /// have been mapped, and its result is never cached or lazily shared: every outer row
+    /// gets a fresh run.
+    /// </summary>
+    /// <param name="session">the session</param>
+    /// <param name="select">the select the table belongs to</param>
+    /// <param name="outer">the filter the query reads from</param>
+    /// <returns>the filter of the lateral table</returns>
+    private Tables.TableFilter ReadLateralTable(SessionLocal session, Query.Select? select, Tables.TableFilter outer)
+    {
+        Expect(Token.OpenParen, "(");
+
+        BitSet outerUsedParameters = OpenParametersScope();
+        Query.Query query = ParseQueryExpression(prepare: false);
+        List<Expressions.Parameter> queryParameters = CloseParametersScope(outerUsedParameters);
+        Expect(Token.CloseParen, ")");
+
+        query.MapColumns(outer, 1, outer: true);
+        query.Prepare();
+        query.DisableCache();
+        query.SetNeverLazy(true);
+
+        string? alias = ReadFromAlias();
+        List<string>? derivedColumnNames = null;
+        Tables.Column[]? columnTemplates = null;
+        string tableAlias;
+        if (alias is not null)
+        {
+            derivedColumnNames = ReadDerivedColumnNames();
+            if (derivedColumnNames is not null)
+            {
+                columnTemplates = CreateQueryColumnTemplateList(derivedColumnNames, query, cte: false);
+            }
+
+            tableAlias = alias;
+        }
+        else
+        {
+            tableAlias = session.GetNextSystemIdentifier(sql);
+        }
+
+        Tables.Table table = query.ToTable(
+            tableAlias, columnTemplates, queryParameters, forCreateView: false, topQuery: select, lateral: true);
+        Tables.TableFilter filter = new(
+            session, table, tableAlias, rightsChecked: true, select, orderInFrom++, null)
+        {
+            IsLateral = true,
+        };
+        if (derivedColumnNames is not null)
+        {
+            filter.SetDerivedColumns(derivedColumnNames);
+        }
+
+        return filter;
     }
 
     /// <summary>
@@ -5538,7 +5671,19 @@ public sealed partial class Parser
             // them, and gives the query the filters of all of them.
             do
             {
-                Tables.TableFilter top = ReadTableReference(current, select);
+                Tables.TableFilter top;
+                if (IsWord("LATERAL", consume: false, addExpected: false))
+                {
+                    // A LATERAL table function can be the only FROM item of a correlated
+                    // subquery; its argument is bound later by the enclosing query (D-057).
+                    Read();
+                    top = ReadLateralFunctionTable(current, select, outer: null);
+                }
+                else
+                {
+                    top = ReadTableReference(current, select);
+                }
+
                 select.AddTableFilter(top, isTop: true);
                 fromFilters.Add(top);
                 bool isOuter = false;
@@ -5561,7 +5706,9 @@ public sealed partial class Parser
                     }
 
                     isOuter |= join.IsJoinOuter();
-                    if (isOuter)
+                    // A lateral join reads the row of its outer filter, so it cannot become
+                    // an independent FROM item whatever its ON condition looks like (D-057).
+                    if (isOuter || join.IsLateral)
                     {
                         select.AddTableFilter(join, isTop: false);
                         fromFilters.Add(join);

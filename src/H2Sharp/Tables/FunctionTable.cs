@@ -33,6 +33,12 @@ public class FunctionTable : VirtualConstructedTable
             columns[i].SetTable(this, i);
         }
     }
+    /// <summary>
+    /// The function that produces the rows, so a LATERAL filter can map its arguments
+    /// when the enclosing query binds outer resolvers (D-057).
+    /// </summary>
+    public TableFunction GetFunction() => function;
+
     /// <inheritdoc/>
     public override bool CanGetRowCount(SessionLocal session) => false;
     /// <inheritdoc/>
