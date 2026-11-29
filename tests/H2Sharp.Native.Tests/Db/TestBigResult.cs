@@ -318,10 +318,14 @@ public sealed class TestBigResult : TestDb
             for (int i = 0; i < count; i++)
             {
                 AssertTrue(rs.Read());
-                AssertEquals(i, rs.GetInt32(0));
                 if (i == 0)
                 {
                     AssertTrue(rs.IsDBNull(0));
+                    AssertThrows(typeof(InvalidCastException), () => rs.GetInt32(0));
+                }
+                else
+                {
+                    AssertEquals(i, rs.GetInt32(0));
                 }
             }
 
@@ -340,10 +344,15 @@ public sealed class TestBigResult : TestDb
             for (int i = 0; i < count; i++)
             {
                 AssertTrue(rs.Read());
-                int v = rs.GetInt32(0);
-                if (v == 0)
+                int v;
+                if (rs.IsDBNull(0))
                 {
-                    AssertTrue(rs.IsDBNull(0));
+                    AssertThrows(typeof(InvalidCastException), () => rs.GetInt32(0));
+                    v = 0;
+                }
+                else
+                {
+                    v = rs.GetInt32(0);
                 }
 
                 AssertFalse(set[v]);
@@ -367,10 +376,14 @@ public sealed class TestBigResult : TestDb
                 for (int j = 0; j < 10; j++)
                 {
                     AssertTrue(rs.Read());
-                    AssertEquals(i, rs.GetInt32(0));
                     if (i == 0)
                     {
                         AssertTrue(rs.IsDBNull(0));
+                        AssertThrows(typeof(InvalidCastException), () => rs.GetInt32(0));
+                    }
+                    else
+                    {
+                        AssertEquals(i, rs.GetInt32(0));
                     }
                 }
             }

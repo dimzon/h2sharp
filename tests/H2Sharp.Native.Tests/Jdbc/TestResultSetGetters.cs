@@ -114,7 +114,7 @@ public sealed class TestResultSetGetters : TestDb
 
             AssertTrue(rs.Read());
             AssertEquals(6, rs.GetInt32(0));
-            AssertEquals(0, rs.GetInt32(1));
+            AssertThrows(typeof(InvalidCastException), () => rs.GetInt32(1));
             AssertTrue(rs.IsDBNull(1));
             AssertEquals("6", rs.GetString(0));
             AssertTrue(rs.IsDBNull(1));
@@ -181,7 +181,7 @@ public sealed class TestResultSetGetters : TestDb
             AssertEquals("5", rs.GetString(0));
 
             AssertTrue(rs.Read());
-            AssertEquals(0, rs.GetInt16(1));
+            AssertThrows(typeof(InvalidCastException), () => rs.GetInt16(1));
             AssertTrue(rs.IsDBNull(1));
 
             AssertFalse(rs.Read());
@@ -239,7 +239,7 @@ public sealed class TestResultSetGetters : TestDb
             AssertEquals("5", rs.GetString(0));
 
             AssertTrue(rs.Read());
-            AssertEquals(0L, rs.GetInt64(1));
+            AssertThrows(typeof(InvalidCastException), () => rs.GetInt64(1));
             AssertTrue(rs.IsDBNull(1));
 
             AssertFalse(rs.Read());
@@ -353,7 +353,7 @@ public sealed class TestResultSetGetters : TestDb
             AssertEquals(-99999999.99m, rs.GetDecimal(1));
 
             AssertTrue(rs.Read());
-            AssertEquals(0m, rs.GetDecimal(1));
+            AssertThrows(typeof(InvalidCastException), () => rs.GetDecimal(1));
             AssertTrue(rs.IsDBNull(1));
 
             AssertFalse(rs.Read());
@@ -399,7 +399,8 @@ public sealed class TestResultSetGetters : TestDb
             AssertEquals(1.0e-20, rs.GetDouble(1));
 
             AssertTrue(rs.Read());
-            AssertEquals(0.0, rs.GetDouble(1));
+            AssertThrows(typeof(InvalidCastException), () => rs.GetDouble(1));
+            AssertThrows(typeof(InvalidCastException), () => rs.GetFloat(1));
             AssertTrue(rs.IsDBNull(1));
 
             AssertFalse(rs.Read());

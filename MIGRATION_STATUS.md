@@ -16718,3 +16718,23 @@ UTF-8 байт без перекодировки. Все `MethodInfo`/`PropertyI
 (элемент `sbyte` из EF-коллекций) теперь строит SQL ARRAY, а не VARBINARY —
 иначе H2 не мог присвоить значение колонке `TINYINT ARRAY`. Регрессия
 `H2SbyteArrayParameterTests`.
+
+### Типизированные геттеры DbDataReader и NULL (2026-11-29)
+
+Типизированные геттеры `GetBoolean`, `GetByte` и числовые `GetInt16`/`GetInt32`/
+`GetInt64`/`GetDecimal`/`GetDouble`/`GetFloat` на NULL теперь бросают
+`InvalidCastException`. В .NET-слое нет JDBC: `DbDataReader` обязан сообщить об
+ошибке, иначе EF читает NULL-ключ как `0` и не бросает
+`ErrorMaterializingPropertyNullReference`. `IsDBNull` и `GetValue` с `DBNull.Value`
+остаются легальным путём к NULL. Native-тесты, которые проверяли старый ответ
+`0`/`false`, переведены на ADO.NET-контракт; регрессия — `H2DataReaderCastTests`
+и обновлённые `TestResultSetGetters`/`TestBigResult`.
+
+### Атомарность запроса с data-change delta table (2026-11-29)
+
+`Command.ExecuteQuery` теперь берёт savepoint и откатывает его при `H2SharpException`,
+как `ExecuteUpdate`. Иначе `SELECT ID FROM FINAL TABLE (INSERT INTO …)` с
+отказавшимся после записи внешним ключом оставлял строку в таблице: 16 тестов
+`TPCInheritanceQueryH2Test` видели лишнего зверя после
+`Setting_foreign_key_to_a_different_type_throws`. Регрессия —
+`DataChangeDeltaTableAtomicityTests`; провайдерская — `H2TpcSaveChangesAtomicityTest`.

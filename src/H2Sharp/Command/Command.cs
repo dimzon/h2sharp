@@ -221,14 +221,17 @@ public abstract class Command : CommandInterface
     public virtual ResultInterface ExecuteQuery(long maxrows, int fetchSize, bool scrollable)
     {
         // Port of executeQuery's query call, arithmetic-exception conversion and the stop
-        // that commits an auto-commit SELECT. Concurrent-update retries and transaction
-        // scope are still not ported. Exception conversion is deliberately partial: only
-        // the ArithmeticException family exposed by interval BigDecimal division is
-        // converted here (as Java Throwable is).
+        // that commits an auto-commit SELECT. A SELECT may carry a data-change delta table,
+        // so a failed statement has to give back what it wrote just as ExecuteUpdate does.
+        // Concurrent-update retries are still not ported. Exception conversion is
+        // deliberately partial: only the ArithmeticException family exposed by interval
+        // BigDecimal division is converted here (as Java Throwable is).
         Session.Lock();
         try
         {
             bool callStop = true;
+            MvStore.Tx.Transaction transaction = Session.GetTransaction();
+            long savepoint = transaction.SetSavepoint();
             Session.StartStatementWithinTransaction(this);
             Start();
             SetProgress(Session.GetDatabase(), Data.H2DatabaseEventState.StatementStart);
@@ -241,6 +244,21 @@ public abstract class Command : CommandInterface
             catch (ArithmeticException error)
             {
                 throw DbException.AddSql(DbException.Convert(error), sql);
+            }
+            catch (H2SharpException e)
+            {
+                GetTrace().Error(e, "query failed");
+                try
+                {
+                    transaction.RollbackToSavepoint(savepoint);
+                }
+                catch
+                {
+                    // The reference records the rollback failure as suppressed; a plain .NET
+                    // exception carries none, and the query's own failure is what the caller sees.
+                }
+
+                throw;
             }
             finally
             {

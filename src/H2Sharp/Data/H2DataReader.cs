@@ -269,12 +269,7 @@ public sealed class H2DataReader : DbDataReader, IDbColumnSchemaGenerator
     /// </remarks>
     public override bool GetBoolean(int ordinal)
     {
-        Value? cell = Cell(ordinal);
-        if (cell is null or ValueNull)
-        {
-            // H2's JDBC getBoolean answers false for NULL rather than throwing.
-            return false;
-        }
+        Value cell = NotNull(ordinal, "Boolean");
 
         if (cell.GetValueType() == Value.Boolean)
         {
@@ -347,11 +342,7 @@ public sealed class H2DataReader : DbDataReader, IDbColumnSchemaGenerator
     /// <inheritdoc/>
     public override byte GetByte(int ordinal)
     {
-        Value? cell = Cell(ordinal);
-        if (cell is null or ValueNull)
-        {
-            return 0;
-        }
+        Value cell = NotNull(ordinal, "Byte");
 
         // TINYINT is signed; ADO.NET's GetByte is not. Keeping the two's-complement bits
         // gives the same value a JDBC caller sees when it casts the byte to a signed type.
@@ -651,13 +642,7 @@ public sealed class H2DataReader : DbDataReader, IDbColumnSchemaGenerator
         Func<double, T> fromDouble, Func<decimal, T> fromDecimal, Func<string, T> fromString,
         Func<Value, decimal>? fromNumericDecimal = null)
     {
-        Value? cell = Cell(ordinal);
-        if (cell is null or ValueNull)
-        {
-            // H2's JDBC numeric getters answer zero for NULL, and IsDBNull remains the way
-            // to ask whether the cell was NULL.
-            return default!;
-        }
+        Value cell = NotNull(ordinal, target);
 
         return cell.GetValueType() switch
         {

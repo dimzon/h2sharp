@@ -114,9 +114,30 @@ public sealed class H2DataReaderCastTests : IDisposable
         Assert.True(reader.IsDBNull(0));
         Assert.False(reader.IsDBNull(1));
 
-        // Numeric reads keep the JDBC answer of zero for NULL.
-        Assert.Equal(0, reader.GetInt32(0));
+        // Typed getters follow the ADO.NET contract: NULL is not a number.
+        Assert.Throws<InvalidCastException>(() => reader.GetInt32(0));
         Assert.Throws<InvalidCastException>(() => reader.GetChar(2));
+    }
+
+    [Fact]
+    public void Typed_getters_refuse_null_but_value_readers_answer_DBNull()
+    {
+        using DbCommand insert = connection.CreateCommand();
+        insert.CommandText = "INSERT INTO T (B, TI, I, BI, D, R) VALUES (NULL, NULL, NULL, NULL, NULL, NULL)";
+        insert.ExecuteNonQuery();
+        using DbDataReader reader = Read("B, TI, I, BI, D, R", "I IS NULL");
+        Assert.True(reader.Read());
+
+        Assert.Same(DBNull.Value, reader.GetValue(2));
+        Assert.Same(DBNull.Value, reader.GetFieldValue<object>(2));
+        Assert.Throws<InvalidCastException>(() => reader.GetBoolean(0));
+        Assert.Throws<InvalidCastException>(() => reader.GetByte(1));
+        Assert.Throws<InvalidCastException>(() => reader.GetInt16(2));
+        Assert.Throws<InvalidCastException>(() => reader.GetInt32(2));
+        Assert.Throws<InvalidCastException>(() => reader.GetInt64(3));
+        Assert.Throws<InvalidCastException>(() => reader.GetDecimal(4));
+        Assert.Throws<InvalidCastException>(() => reader.GetFloat(5));
+        Assert.Throws<InvalidCastException>(() => reader.GetDouble(5));
     }
 
     [Fact]
