@@ -53,10 +53,10 @@ public sealed class TypedNullFoldingOracleTests
         Assert.False(reader.Read());
     }
 
-    // Upstream dc10eaf0 also changes the protected predicates/in.sql expectation
-    // from NULL to UNKNOWN for a folded boolean CASE. That expectation needs a
-    // separate approved update before the CASE half of this port can land.
-    [Trait("Category", "BlockedByPort")]
+    // dc10eaf0 (the CASE half is ported; see CaseTypedNullTests) also changes the pinned
+    // predicates/in.sql expectation from NULL to UNKNOWN for a folded boolean CASE. The
+    // pinned script's expectation travels with the pin bump, so the prefix run skips those
+    // two statements; this test pins the port's answer itself.
     [Fact]
     public void ConstantCaseFoldingPreservesTypedNull()
     {

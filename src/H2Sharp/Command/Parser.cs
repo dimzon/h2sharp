@@ -1040,6 +1040,16 @@ public sealed partial class Parser
                         case 'H':
                             if (IsWord("HELP"))
                             {
+                                // The reference's parseHelp reads identifier-or-keyword conditions
+                                // to the end of the statement text, which its harness hands over
+                                // without the trailing semicolon; the port sees the semicolon and
+                                // stops there. A non-identifier condition is a syntax error at the
+                                // same position, and the help pages themselves stay unported (D-027).
+                                while (CurrentType != Token.Semicolon && CurrentType != Token.EndOfInput)
+                                {
+                                    _ = ReadIdentifierOrKeyword();
+                                }
+
                                 throw new TODOException("Parser.parseHelp: Help is not ported (D-027)");
                             }
                             break;
@@ -1209,7 +1219,7 @@ public sealed partial class Parser
 
         if (IsWordAt(objectIndex, "ALIAS"))
         {
-            throw new TODOException("Parser.parseCreateFunctionAlias: FunctionAlias is not ported (D-037)");
+            return PrepareCreateFunctionAliasStub(current);
         }
 
         if (IsWordAt(objectIndex, "SEQUENCE"))
@@ -1347,7 +1357,7 @@ public sealed partial class Parser
 
         if (NextIs("ALIAS"))
         {
-            throw new TODOException("Parser.parseDropFunctionAlias: FunctionAlias is not ported (D-037)");
+            return PrepareDropFunctionAliasStub(current);
         }
 
         if (NextIs("SCHEMA"))
@@ -1376,6 +1386,46 @@ public sealed partial class Parser
         }
 
         throw GetSyntaxError();
+    }
+
+    /// <summary>
+    /// The reference chooses FUNCTION_ALIAS in parseCreate and reads the common
+    /// [IF NOT EXISTS] schema-qualified name before the alias body, so a non-identifier
+    /// name is a syntax error at that same position. The stub parses that prefix and only
+    /// then reports the unported alias machinery (D-037).
+    /// </summary>
+    /// <param name="session">the session</param>
+    /// <returns>never returns normally</returns>
+    private Prepared PrepareCreateFunctionAliasStub(SessionLocal session)
+    {
+        ExpectWord("CREATE");
+        if (IsWord("OR"))
+        {
+            ExpectWord("REPLACE");
+        }
+
+        _ = IsWord("FORCE");
+        ExpectWord("ALIAS");
+        _ = ReadIfNotExists();
+        _ = ReadIdentifierWithSchema(session, out _);
+        throw new TODOException("Parser.parseCreateFunctionAlias: FunctionAlias is not ported (D-037)");
+    }
+
+    /// <summary>
+    /// The reference's parseDrop reads [IF EXISTS] and the schema-qualified name in its
+    /// ALIAS branch before building the command, so a non-identifier name is a syntax error
+    /// at that same position. The stub parses that prefix and only then reports the unported
+    /// alias machinery (D-037).
+    /// </summary>
+    /// <param name="session">the session</param>
+    /// <returns>never returns normally</returns>
+    private Prepared PrepareDropFunctionAliasStub(SessionLocal session)
+    {
+        ExpectWord("DROP");
+        ExpectWord("ALIAS");
+        _ = ReadIfExists(false);
+        _ = ReadIdentifierWithSchema(session, out _);
+        throw new TODOException("Parser.parseDropFunctionAlias: FunctionAlias is not ported (D-037)");
     }
 
     private Prepared ParseAlterDispatch(SessionLocal current)

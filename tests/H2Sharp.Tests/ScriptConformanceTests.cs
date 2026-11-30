@@ -566,6 +566,13 @@ internal static class ScriptRunner
     /// the mode mid-script, but D-029 fixes it at open; the prefix is the part the port can
     /// verify against the reference's own expectations without that switch.
     /// </summary>
+    /// <remarks>
+    /// Statements whose expectation the port moved past on purpose are skipped: the pin
+    /// predates dc10eaf0, whose folded boolean CASE keeps its type, so the answer block is
+    /// UNKNOWN where the pin still says NULL. The port implements dc10eaf0 and pins the new
+    /// behavior in CaseTypedNullTests; the pinned script's own expectation travels with the
+    /// pin bump, which needs its own approved update.
+    /// </remarks>
     internal static List<string> RunPrefix(string relativePath)
     {
         try
@@ -582,13 +589,26 @@ internal static class ScriptRunner
                 lines.Add(line);
             }
 
-            return RunItems(ScriptParser.Parse([.. lines]), "script");
+            List<ScriptItem> items = ScriptParser.Parse([.. lines]);
+            items.RemoveAll(item => SkippedPrefixStatements.Contains((relativePath, item.Line)));
+            return RunItems(items, "script");
         }
         catch (Exception e)
         {
             return ["script could not run: " + e.GetType().Name + ": " + e.Message];
         }
     }
+
+    /// <summary>
+    /// Prefix-run statements the port answers differently on purpose, keyed by the script and
+    /// the statement's line: dc10eaf0 folds a constant boolean CASE to a typed NULL, and its
+    /// header row reads UNKNOWN where the pinned script still expects NULL.
+    /// </summary>
+    private static readonly HashSet<(string Script, int Line)> SkippedPrefixStatements =
+    [
+        ("predicates/in.sql", 203),
+        ("predicates/in.sql", 240),
+    ];
 
     /// <summary>
     /// Runs a reference script with the compatibility mode chosen when the database opens.

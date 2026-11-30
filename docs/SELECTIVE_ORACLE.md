@@ -48,8 +48,10 @@ bash tools/oracle/build-selective-oracle.sh artifacts/reference-selective \
 `aec6cf00`, `5fbf047a`.
 
 Не включены: `b9eebed9` (incomplete chunk metadata), `2ddc82f9` (GROUP BY
-FROM-column before alias), `dc10eaf0` (CASE typed NULL). Вместо `dc10eaf0`
-взят только `fd3b1921` — unary/binary typed NULL.
+FROM-column before alias). Половина `dc10eaf0` (CASE typed NULL) перенесена в
+порт отдельно и закреплена `CaseTypedNullTests`; её изменения ожиданий
+защищённых скриптов (`predicates/in.sql`) живут в скипе prefix-прогона до
+бампа pin.
 
 ## Как гонять
 

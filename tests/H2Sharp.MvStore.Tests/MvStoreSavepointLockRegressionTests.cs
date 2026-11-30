@@ -34,7 +34,9 @@ public sealed class MvStoreSavepointLockRegressionTests : StoreTestBase
         bool finished;
         try
         {
-            Assert.True(AwaitBlocked(waiter, TimeSpan.FromSeconds(5)), "waiter did not block");
+            Assert.True(AwaitBlocked(waiter, task, TimeSpan.FromSeconds(10)),
+                "waiter did not block: blocker=" + waiter.GetBlockerId()
+                + ", task=" + task.Status + ", error=" + TaskError(task)?.Message);
             finished = AwaitFinished(task, TimeSpan.FromSeconds(2));
         }
         finally
@@ -109,7 +111,9 @@ public sealed class MvStoreSavepointLockRegressionTests : StoreTestBase
         bool finished;
         try
         {
-            Assert.True(AwaitBlocked(waiter, TimeSpan.FromSeconds(5)), "waiter did not block");
+            Assert.True(AwaitBlocked(waiter, task, TimeSpan.FromSeconds(10)),
+                "waiter did not block: blocker=" + waiter.GetBlockerId()
+                + ", task=" + task.Status + ", error=" + TaskError(task)?.Message);
             blocker.RollbackToSavepoint(savepoint);
             finished = AwaitFinished(task, TimeSpan.FromSeconds(3));
         }
@@ -120,7 +124,8 @@ public sealed class MvStoreSavepointLockRegressionTests : StoreTestBase
             _ = task.ContinueWith(static _ => { }, TaskScheduler.Default);
         }
 
-        Assert.True(finished, "waiter did not finish within 3 s");
+        Assert.True(finished,
+            "waiter did not finish within 3 s: task=" + task.Status + ", error=" + TaskError(task)?.Message);
         Exception? error = task.Exception?.InnerException;
         if (releasesEntry)
         {
@@ -137,17 +142,27 @@ public sealed class MvStoreSavepointLockRegressionTests : StoreTestBase
     private static Transaction Begin(TransactionStore transactions, int ownerId, int timeoutMillis)
         => transactions.Begin(timeoutMillis, ownerId, IsolationLevel.ReadCommitted);
 
-    private static bool AwaitBlocked(Transaction transaction, TimeSpan timeout)
+    /// <summary>
+    /// Waits until the waiter has registered a blocker or its put has already finished: a
+    /// short waiter timeout (500 ms) can expire before this observation loop gets scheduled
+    /// on a loaded machine, and the expired wait clears the blocker id. The blocking itself
+    /// is asserted separately, by the wait duration and the timeout error.
+    /// </summary>
+    /// <param name="transaction">the waiting transaction</param>
+    /// <param name="task">the task running the put</param>
+    /// <param name="timeout">the observation window</param>
+    /// <returns>true when the put blocked or finished within the window</returns>
+    private static bool AwaitBlocked(Transaction transaction, Task task, TimeSpan timeout)
     {
         Stopwatch stopwatch = Stopwatch.StartNew();
-        while (transaction.GetBlockerId() == 0)
+        while (transaction.GetBlockerId() == 0 && !task.IsCompleted)
         {
             if (stopwatch.Elapsed >= timeout)
             {
                 return false;
             }
 
-            Thread.Yield();
+            Thread.Sleep(1);
         }
 
         return true;
@@ -168,4 +183,10 @@ public sealed class MvStoreSavepointLockRegressionTests : StoreTestBase
 
         return true;
     }
+
+    /// <summary>The put task's first exception, or null while it is still running.</summary>
+    /// <param name="task">the task running the put</param>
+    /// <returns>the exception, or null</returns>
+    private static Exception? TaskError(Task task)
+        => task.IsFaulted ? task.Exception?.InnerException : null;
 }

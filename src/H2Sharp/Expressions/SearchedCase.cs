@@ -90,7 +90,7 @@ public sealed class SearchedCase : OperationN
             Expression result = args[len].Optimize(session);
             if (allConst)
             {
-                return result;
+                return SimpleCase.GetTypedIfNull(result, SimpleCase.CombineTypes(typeInfo, result));
             }
 
             args[len] = result;
@@ -98,7 +98,7 @@ public sealed class SearchedCase : OperationN
         }
         else if (allConst)
         {
-            return ValueExpression.Null;
+            return SimpleCase.GetTypedIfNull(ValueExpression.Null, typeInfo);
         }
 
         if (typeInfo.GetValueType() == Value.Unknown)

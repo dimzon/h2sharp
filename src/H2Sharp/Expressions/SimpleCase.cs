@@ -164,14 +164,14 @@ public sealed class SimpleCase : Expression
             elseResult = elseResult.Optimize(session);
             if (allConst)
             {
-                return elseResult;
+                return GetTypedIfNull(elseResult, CombineTypes(typeInfo, elseResult));
             }
 
             typeInfo = CombineTypes(typeInfo, elseResult);
         }
         else if (allConst)
         {
-            return ValueExpression.Null;
+            return GetTypedIfNull(ValueExpression.Null, typeInfo);
         }
 
         if (typeInfo.GetValueType() == Value.Unknown)
@@ -181,6 +181,23 @@ public sealed class SimpleCase : Expression
 
         type = typeInfo;
         return this;
+    }
+
+    /// <summary>
+    /// Returns a NULL of the specified type if the expression is an untyped NULL constant,
+    /// or the expression itself otherwise.
+    /// </summary>
+    /// <param name="e">the result of the constant CASE expression</param>
+    /// <param name="typeInfo">the data type of the CASE expression</param>
+    /// <returns>the expression to use instead of the CASE expression</returns>
+    internal static Expression GetTypedIfNull(Expression e, TypeInfo typeInfo)
+    {
+        if (e.IsNullConstant() && typeInfo.GetValueType() != Value.Unknown)
+        {
+            return TypedValueExpression.GetTypedIfNull(ValueNull.Instance, typeInfo);
+        }
+
+        return e;
     }
 
     internal static TypeInfo CombineTypes(TypeInfo typeInfo, Expression e)
