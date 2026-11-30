@@ -161,7 +161,6 @@ public abstract class QueryExpressionTable : Table
             {
                 // A projected parameter has no declared type until the command binds its
                 // value (after parsing). The parameter itself resolves the type then.
-                System.IO.File.AppendAllText("C:/Users/User/AppData/Local/Temp/derived-type-" + Environment.ProcessId + ".log", "UNKNOWN " + expr.GetType().Name + " " + expr.GetSql(HasSql.DefaultSqlFlags) + "\n");
                 if (expr.GetNonAliasExpression() is not Expressions.Parameter)
                 {
                     throw DbException.Get(

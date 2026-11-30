@@ -16793,3 +16793,37 @@ ADO-командой уже после prepare. Такая колонка теп
 из параметра в момент выполнения. Регрессия — `ParameterDerivedTableTests`.
 Блокеры EF Core `FromSql_Count_used_twice_with_parameters` и
 `FromSql_used_twice_with_parameters` сняты.
+
+### Partition-key pushdown before ROW_NUMBER (D-058, 2026-11-30)
+
+Профиль медленного EF Core include-прогона показал повторный `query.Run(0)` в
+`RegularQueryExpressionIndex.Find` для каждого outer `OrderID`. Проверка pinned
+H2 2.5 подтвердила тот же index-path: Java тоже вызывает `query.query(0)` на
+каждый lookup и добавляет глобальное условие окна в `QUALIFY`. Однократная
+материализация derived table не применялась: это изменило бы алгоритм эталона
+и правила cache/volatile semantics.
+
+По визе пользователя («делай, если что я даю визу на изменение») внесён узкий
+D-058: условие прямого partition-key столбца для `ROW_NUMBER()` переносится из
+`QUALIFY` в `WHERE`, когда все оконные выражения используют тот же key и нет
+GROUP BY, FOR UPDATE, correlated/LATERAL, OFFSET/FETCH/DISTINCT ON или volatile выражений. Удаление
+целых partitions сохраняет результат каждого оставшегося окна. Guard-тесты
+отдельно подтверждают старый путь для non-partition key, нескольких разных
+partitions, `RANK()` и nondeterministic UDF.
+
+`ClrFunction.IsEverything` приведён к `JavaFunction.isEverything`: зарегистрированная
+UDF учитывает `deterministic` для Deterministic/ReadOnly/QueryComparable.
+
+Новые тесты (только новые файлы): `DerivedTableWindowExecutionOracleTests` —
+prepared bindings 1/2/9 и missing-key outer rows против pinned JVM;
+`DerivedTableWindowPushdownTests` — work-count 16 384 → 128 и четыре negative
+guard; `DerivedTableWindowPerformanceTests` — allocations 9 130 792 → 383 784
+байт, informational elapsed 78 → 3 мс на 128 keys; allocation ceiling 4 MB.
+`DerivedTableSetupUnionOracleTests` закрепляет INSERT ... SELECT UNION ALL с
+branch aliases, обнаруженный при подготовке измерения.
+
+Полный EF FunctionalTests net9 (`Category!=BlockedByPort`, local engine project,
+тот же parallel-режим): **19363 passed / 0 failed / 195 skipped**, TRX
+`start=12:04:42.197`, `finish=12:09:51.004`, итог **5 m 08.8 s**. Baseline до
+изменения — **8 m 18 s** при том же составе тестов: ускорение **3 m 09 s**,
+**38%**, ≈**1.61×**. Профильные include-тесты: 24/24 на net9 и 24/24 на net10.

@@ -27,6 +27,20 @@ internal sealed class ClrFunction : FunctionN
     public override string GetName() => definition.Name;
 
     /// <inheritdoc/>
+    public override bool IsEverything(ExpressionVisitor visitor)
+    {
+        // JavaFunction applies the alias determinism flag before walking its arguments.
+        if ((visitor.GetVisitorType() is ExpressionVisitor.Deterministic
+            or ExpressionVisitor.ReadOnly or ExpressionVisitor.QueryComparable)
+            && !definition.Deterministic)
+        {
+            return false;
+        }
+
+        return base.IsEverything(visitor);
+    }
+
+    /// <inheritdoc/>
     public override Value GetValue(SessionLocal session)
     {
         Value[] values = new Value[args.Length];

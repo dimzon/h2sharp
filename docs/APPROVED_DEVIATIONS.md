@@ -995,3 +995,26 @@ scalar/derived correlation, nested joins, multiple enclosing aliases, SELECT wit
 FROM and LATERAL plain tables, a grandparent column read from a derived table
 nested in a LATERAL body). Ties in ORDER BY remain implementation-dependent,
 as in the reference.
+
+### D-058. Partition-key predicate pushdown before ROW_NUMBER (2026-11-30)
+
+Виза пользователя: «делай, если что я даю визу на изменение». Эталон H2 2.5
+добавляет глобальное условие derived-table index в `QUALIFY`, поэтому окно
+сначала обрабатывает все partitions и только затем отбрасывает лишние. Порт
+для узкого безопасного случая переносит условие прямого partition-key столбца
+в `WHERE`: удаляются целые partitions, а каждый оставшийся partition и его
+`ROW_NUMBER()` не меняются.
+
+Guard: только `ROW_NUMBER()`, прямой `ExpressionColumn`, совпадающий с одним из
+partition keys по `Column` и `TableFilter`; все оконные выражения выбирают тот
+же key; нет GROUP BY, FOR UPDATE, correlated/LATERAL, OFFSET/FETCH/DISTINCT ON, volatile функций,
+недетерминированных таблиц или join-условий. Остальные случаи сохраняют
+эталонный `QUALIFY`. `ClrFunction.IsEverything` перенесён из `JavaFunction`:
+флаг `deterministic` учитывается для Deterministic/ReadOnly/QueryComparable.
+
+Измерение на 128 outer keys: work-count окна 16 384 → 128; allocations
+9 130 792 → 383 784 байт; один прогон 78 → 3 мс (Debug, informational timing,
+не порог теста). Полный EF FunctionalTests net9 с тем же составом:
+8 m 18 s → 5 m 08.8 s (19363 passed / 195 skipped, −38%, ≈1.61×).
+Регрессии: `DerivedTableWindowPushdownTests`,
+`DerivedTableWindowExecutionOracleTests`, `DerivedTableWindowPerformanceTests`.

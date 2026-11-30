@@ -2129,7 +2129,15 @@ public sealed class Select : Query
         comp = comp.Optimize(session);
         if (isWindowQuery)
         {
-            qualify = AddGlobalCondition(qualify, comp);
+            if (CanPushGlobalConditionBeforeWindow(col))
+            {
+                condition = AddGlobalCondition(condition, comp);
+            }
+            else
+            {
+                qualify = AddGlobalCondition(qualify, comp);
+            }
+
             return;
         }
 
@@ -2167,6 +2175,194 @@ public sealed class Select : Query
     /// </remarks>
     public override bool AllowGlobalConditions()
         => GetOffset() is null && GetFetch() is null && distinctExpressions is null;
+
+    /// <summary>
+    /// D-058: a pushed predicate on a partition key may filter input rows before the window.
+    /// Whole partitions are removed, so every surviving window partition is unchanged. The
+    /// guard is deliberately narrow: one direct column key, no grouping or locking, and every
+    /// window expression must use that same key. Volatile expressions keep the reference path.
+    /// </summary>
+    private bool CanPushGlobalConditionBeforeWindow(Expression column)
+    {
+        if (isGroupQuery || forUpdate is not null || IsCorrelated || IsLateral
+            || column is not ExpressionColumn key)
+        {
+            return false;
+        }
+
+        bool found = false;
+        foreach (Expression expression in expressions)
+        {
+            if (!CheckWindowPartition(expression, key, ref found))
+            {
+                return false;
+            }
+        }
+
+        if (sort?.GetOrderList() is List<QueryOrderBy> orderList)
+        {
+            foreach (QueryOrderBy order in orderList)
+            {
+                if (order.expression is not null && !CheckWindowPartition(order.expression, key, ref found))
+                {
+                    return false;
+                }
+            }
+        }
+
+        return found && IsWindowPushdownDeterministic(key);
+    }
+
+    private bool IsWindowPushdownDeterministic(ExpressionColumn key)
+    {
+        foreach (TableFilter filter in filters)
+        {
+            if (!filter.GetTable().IsDeterministic())
+            {
+                return false;
+            }
+        }
+
+        foreach (Expression expression in expressions)
+        {
+            if (!CheckPushdownDeterministic(expression, key))
+            {
+                return false;
+            }
+        }
+
+        if (condition is not null && !CheckPushdownDeterministic(condition, key))
+        {
+            return false;
+        }
+
+        if (having is not null && !CheckPushdownDeterministic(having, key))
+        {
+            return false;
+        }
+
+        if (qualify is not null && !CheckPushdownDeterministic(qualify, key))
+        {
+            return false;
+        }
+
+        if (sort?.GetOrderList() is List<QueryOrderBy> orderList)
+        {
+            foreach (QueryOrderBy order in orderList)
+            {
+                if (order.expression is not null && !CheckPushdownDeterministic(order.expression, key))
+                {
+                    return false;
+                }
+            }
+        }
+
+        foreach (TableFilter filter in filters)
+        {
+            if (filter.GetJoinCondition() is Expression join
+                && !CheckPushdownDeterministic(join, key))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private static bool CheckPushdownDeterministic(Expression expression, ExpressionColumn key)
+    {
+        if (expression is Expressions.Alias alias)
+        {
+            return CheckPushdownDeterministic(alias.GetSubexpression(0)!, key);
+        }
+
+        if (expression is Expressions.Analysis.DataAnalysisOperation operation)
+        {
+            Expressions.Analysis.Window? window = operation.GetOverCondition();
+            if (window is null || !window.IsPartitionedBy(key)
+                || operation is not Expressions.Analysis.WindowFunction function
+                || function.GetFunctionType() != Expressions.Analysis.WindowFunctionType.RowNumber)
+            {
+                return false;
+            }
+
+            if (window.GetPartitionBy() is List<Expression> partition)
+            {
+                foreach (Expression item in partition)
+                {
+                    if (!item.IsEverything(ExpressionVisitor.DeterministicVisitor))
+                    {
+                        return false;
+                    }
+                }
+            }
+
+            if (window.GetOrderBy() is List<QueryOrderBy> order)
+            {
+                foreach (QueryOrderBy item in order)
+                {
+                    if (item.expression is not null
+                        && !item.expression.IsEverything(ExpressionVisitor.DeterministicVisitor))
+                    {
+                        return false;
+                    }
+                }
+            }
+
+            if (window.GetWindowFrame() is Expressions.Analysis.WindowFrame frame)
+            {
+                if (frame.GetStarting().GetValue() is Expression start
+                    && !start.IsEverything(ExpressionVisitor.DeterministicVisitor))
+                {
+                    return false;
+                }
+
+                if (frame.GetFollowing()?.GetValue() is Expression end
+                    && !end.IsEverything(ExpressionVisitor.DeterministicVisitor))
+                {
+                    return false;
+                }
+            }
+        }
+
+        for (int i = 0; i < expression.GetSubexpressionCount(); i++)
+        {
+            if (!CheckPushdownDeterministic(expression.GetSubexpression(i)!, key))
+            {
+                return false;
+            }
+        }
+
+        // DataAnalysisOperation itself refuses the ordinary deterministic visitor whenever
+        // OVER is present; the narrow ROW_NUMBER case has no arguments and its window
+        // specification was checked above.
+        return expression is Expressions.Analysis.DataAnalysisOperation
+            || expression.IsEverything(ExpressionVisitor.DeterministicVisitor);
+    }
+
+    private static bool CheckWindowPartition(Expression expression, ExpressionColumn key, ref bool found)
+    {
+        if (expression is Expressions.Analysis.DataAnalysisOperation operation)
+        {
+            Expressions.Analysis.Window? window = operation.GetOverCondition();
+            if (window is null || !window.IsPartitionedBy(key))
+            {
+                return false;
+            }
+
+            found = true;
+        }
+
+        for (int i = 0; i < expression.GetSubexpressionCount(); i++)
+        {
+            if (!CheckWindowPartition(expression.GetSubexpression(i)!, key, ref found))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
 
     private static Expression AddGlobalCondition(Expression? condition, Expression additional)
     {

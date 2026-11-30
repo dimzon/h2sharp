@@ -88,7 +88,31 @@ public sealed class Window
     }
     /// <summary>Returns ordering keys.</summary>
     public List<QueryOrderBy>? GetOrderBy() => orderBy;
-    /// <summary>Returns the frame.</summary>
+    /// <summary>Returns partition keys, or null for an unpartitioned window.</summary>
+    internal List<Expression>? GetPartitionBy() => partitionBy;
+
+    /// <summary>Whether the direct column is one of this window's partition keys (D-058).</summary>
+    internal bool IsPartitionedBy(ExpressionColumn key)
+    {
+        if (partitionBy is null)
+        {
+            return false;
+        }
+
+        foreach (Expression expression in partitionBy)
+        {
+            if (expression is ExpressionColumn candidate
+                && ReferenceEquals(candidate.GetColumn(), key.GetColumn())
+                && ReferenceEquals(candidate.GetTableFilter(), key.GetTableFilter()))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>Gets the window frame.</summary>
     public WindowFrame? GetWindowFrame() => frame;
     /// <summary>Whether per-row ordered results are required.</summary>
     public bool IsOrdered()
