@@ -16784,3 +16784,12 @@ split-тестов — недетерминированный `ORDER BY` сам�
 
 Также добавлен `LATERAL plain table` в парсер: провайдер выпускает
 `CROSS JOIN LATERAL "Table"`, когда DELETE/UPDATE-подзапрос не имеет аргументов.
+
+### Производная таблица с параметром в SELECT (2026-11-30)
+
+Колонка derived table, спроецированная из параметра (`SELECT ? AS "Id"`),
+раньше отклонялась как `UnknownDataType1`: значение параметра связывается с
+ADO-командой уже после prepare. Такая колонка теперь допускается, а тип берётся
+из параметра в момент выполнения. Регрессия — `ParameterDerivedTableTests`.
+Блокеры EF Core `FromSql_Count_used_twice_with_parameters` и
+`FromSql_used_twice_with_parameters` сняты.

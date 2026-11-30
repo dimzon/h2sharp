@@ -159,8 +159,14 @@ public abstract class QueryExpressionTable : Table
             // these tables install their array here rather than through setColumns.
             if (type.GetValueType() == Value.Unknown)
             {
-                throw DbException.Get(
-                    H2Sharp.Api.ErrorCode.UnknownDataType1, column.GetSql(HasSql.TraceSqlFlags));
+                // A projected parameter has no declared type until the command binds its
+                // value (after parsing). The parameter itself resolves the type then.
+                System.IO.File.AppendAllText("C:/Users/User/AppData/Local/Temp/derived-type-" + Environment.ProcessId + ".log", "UNKNOWN " + expr.GetType().Name + " " + expr.GetSql(HasSql.DefaultSqlFlags) + "\n");
+                if (expr.GetNonAliasExpression() is not Expressions.Parameter)
+                {
+                    throw DbException.Get(
+                        H2Sharp.Api.ErrorCode.UnknownDataType1, column.GetSql(HasSql.TraceSqlFlags));
+                }
             }
 
             list.Add(column);
