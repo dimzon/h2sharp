@@ -5,6 +5,7 @@
  * Ported from org.h2.expression.condition.ConditionInQuery.
  * Copyright 2026 H2Sharp contributors.
  */
+using System.Collections.Generic;
 using System.Text;
 using H2Sharp.Command.Query;
 using H2Sharp.Engine;
@@ -23,6 +24,8 @@ public sealed class ConditionInQuery : PredicateWithSubquery
     private readonly bool whenOperand;
     private readonly bool all;
     private readonly int compareType;
+
+    private List<ExpressionColumn>? outerColumns;
 
     /// <summary>Creates a quantified comparison with a subquery.</summary>
     public ConditionInQuery(
@@ -50,7 +53,7 @@ public sealed class ConditionInQuery : PredicateWithSubquery
     private Value GetValue(SessionLocal session, Value left)
     {
         query.SetSession(session);
-        LocalResult rows = (LocalResult)query.Run(0);
+        LocalResult rows = (LocalResult)query.Run(0, GetCorrelationValues(), null);
         if (!rows.HasNext())
         {
             return ValueBoolean.Get(not ^ all);
@@ -162,7 +165,147 @@ public sealed class ConditionInQuery : PredicateWithSubquery
         base.Optimize(session);
         left = left.Optimize(session);
         TypeInfo.CheckComparable(left.GetTypeInfo(), query.GetRowDataType());
+        EnableCorrelationCache(session);
         return this;
+    }
+
+    private void EnableCorrelationCache(SessionLocal session)
+    {
+        if (!session.GetDatabase().IsOptimizeReuseResults()
+            || !query.IsEverything(ExpressionVisitor.DeterministicVisitor)
+            || query.IsUnion())
+        {
+            return;
+        }
+
+        foreach (Tables.Table table in query.GetTables())
+        {
+            if (table is Tables.QueryExpressionTable)
+            {
+                return;
+            }
+        }
+
+        List<ExpressionColumn> columns = [];
+        foreach (Expression expression in query.GetExpressions())
+        {
+            if (!CollectOuterColumns(expression, columns))
+            {
+                return;
+            }
+        }
+
+        if (query.IsLateral || query.NeedsOuterMapping)
+        {
+            return;
+        }
+
+        if (query is Select select)
+        {
+            if (select.IsGroupQuery() || select.IsWindowQuery() || select.HasDistinctOn())
+            {
+                return;
+            }
+
+            if (select.GetCondition() is Expression condition
+                && !CollectOuterColumns(condition, columns))
+            {
+                return;
+            }
+
+            if (select.GetHavingExpression() is Expression having
+                && !CollectOuterColumns(having, columns))
+            {
+                return;
+            }
+
+            if (select.GetQualify() is Expression qualify
+                && !CollectOuterColumns(qualify, columns))
+            {
+                return;
+            }
+
+            if (select.GetOrderList() is List<QueryOrderBy> orderList)
+            {
+                foreach (QueryOrderBy order in orderList)
+                {
+                    if (order.expression is not null
+                        && !CollectOuterColumns(order.expression, columns))
+                    {
+                        return;
+                    }
+                }
+            }
+
+            foreach (TableFilter filter in select.GetTableFilters())
+            {
+                if (filter.GetJoinCondition() is Expression join
+                    && !CollectOuterColumns(join, columns))
+                {
+                    return;
+                }
+            }
+        }
+
+        if (columns.Count == 0)
+        {
+            return;
+        }
+
+        foreach (ExpressionColumn column in columns)
+        {
+            // D-059 is limited to direct outer rows. Columns from a grandparent query (level 2+)
+            // can change under a LATERAL body without the IN subquery being re-prepared.
+            if (column.GetQueryLevel() != 1 || column.GetTableFilter()?.IsLateral == true
+                || column.GetOuterSelect() is Select outer && (outer.IsGroupQuery() || outer.IsWindowQuery()))
+            {
+                return;
+            }
+        }
+
+        outerColumns = columns;
+        query.EnableCorrelationCache();
+    }
+
+    private static bool CollectOuterColumns(Expression expression, List<ExpressionColumn> columns)
+    {
+        if (expression is Subquery || expression is PredicateWithSubquery)
+        {
+            // A nested query has its own correlation key; the direct-column key is not enough.
+            return false;
+        }
+
+        if (expression is ExpressionColumn column && column.GetQueryLevel() > 0
+            && !columns.Contains(column))
+        {
+            columns.Add(column);
+        }
+
+        for (int i = 0; i < expression.GetSubexpressionCount(); i++)
+        {
+            if (!CollectOuterColumns(expression.GetSubexpression(i)!, columns))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private Value?[]? GetCorrelationValues()
+    {
+        if (outerColumns is null)
+        {
+            return null;
+        }
+
+        Value?[] values = new Value?[outerColumns.Count];
+        for (int i = 0; i < values.Length; i++)
+        {
+            values[i] = outerColumns[i].GetOuterValue();
+        }
+
+        return values;
     }
 
     /// <inheritdoc/>

@@ -98,6 +98,10 @@ public abstract class Query : Prepared
 
     private Value?[]? lastParameters;
 
+    private Value?[]? lastCorrelationValues;
+
+    private List<CorrelatedResult>? correlatedResults;
+
     private int[]? lastInPredicateSortTypes;
 
     private long lastEvaluated;
@@ -325,12 +329,19 @@ public abstract class Query : Prepared
     /// <param name="limit">the limit</param>
     /// <returns>the rows</returns>
     public sealed override ResultInterface Run(long limit)
+        => Run(limit, null, null);
+
+    /// <summary>
+    /// Runs the query with the values of the enclosing row that determine a correlated result.
+    /// </summary>
+    internal ResultInterface Run(long limit, Value?[]? correlationValues, ResultTarget? target)
     {
         Database database = GetSession().GetDatabase();
         if (IsUnion() || GetNoCache() || !database.IsOptimizeReuseResults()
-            || (GetSession().IsLazyQueryExecution() && !neverLazy))
+            || (GetSession().IsLazyQueryExecution() && !neverLazy)
+            || (correlationCacheEnabled && correlationValues is null))
         {
-            return QueryWithoutCacheLazyCheck(limit, null)!;
+            return QueryWithoutCacheLazyCheck(limit, target)!;
         }
 
         bool isStable = GetSession().GetTransaction().GetIsolationLevel() != IsolationLevel.ReadUncommitted
@@ -338,10 +349,31 @@ public abstract class Query : Prepared
         Value?[] parameters = GetParameterValues();
         long now = GetSession().GetStatementModificationDataId();
         long maxDataModificationId = GetMaxDataModificationId();
-        if (lastResult is not null && ReferenceEquals(lastResultSession, GetSession()) && !lastResult.IsClosed()
+        if (correlationValues is not null && correlatedResults is not null)
+        {
+            foreach (CorrelatedResult cached in correlatedResults)
+            {
+                if (ReferenceEquals(cached.Session, GetSession())
+                    && isStable && maxDataModificationId <= cached.Evaluated
+                    && limit == cached.Limit
+                    && SameParameters(parameters, cached.Parameters)
+                    && SameCorrelationValues(correlationValues, cached.Values)
+                    && SameSortTypes(inPredicateSortTypes, cached.SortTypes))
+                {
+                    ResultInterface? copy = cached.Result.CreateShallowCopy(GetSession());
+                    if (copy is not null)
+                    {
+                        copy.Reset();
+                        return copy;
+                    }
+                }
+            }
+        }
+        else if (lastResult is not null && ReferenceEquals(lastResultSession, GetSession()) && !lastResult.IsClosed()
             && isStable && maxDataModificationId <= lastEvaluated
             && limit == lastLimit
             && SameParameters(parameters, lastParameters)
+            && SameCorrelationValues(correlationValues, lastCorrelationValues)
             && SameSortTypes(inPredicateSortTypes, lastInPredicateSortTypes))
         {
             lastResult = lastResult.CreateShallowCopy(GetSession());
@@ -353,15 +385,50 @@ public abstract class Query : Prepared
         }
 
         CloseLastResult();
-        ResultInterface result = QueryWithoutCacheLazyCheck(limit, null)!;
+        ResultInterface result = QueryWithoutCacheLazyCheck(limit, target)!;
         if (isStable && maxDataModificationId <= now)
         {
-            lastParameters = parameters;
-            lastResult = result;
-            lastResultSession = GetSession();
-            lastInPredicateSortTypes = inPredicateSortTypes;
-            lastEvaluated = now;
-            lastLimit = limit;
+            if (correlationValues is not null)
+            {
+                correlatedResults ??= [];
+                for (int i = correlatedResults.Count - 1; i >= 0; i--)
+                {
+                    if (!ReferenceEquals(correlatedResults[i].Session, GetSession()))
+                    {
+                        correlatedResults[i].Result.Close();
+                        correlatedResults.RemoveAt(i);
+                    }
+                }
+
+                if (correlatedResults.Count >= 128)
+                {
+                    foreach (CorrelatedResult cached in correlatedResults)
+                    {
+                        cached.Result.Close();
+                    }
+
+                    correlatedResults.Clear();
+                }
+
+                correlatedResults.Add(new CorrelatedResult(
+                    GetSession(), correlationValues, parameters, inPredicateSortTypes,
+                    limit, now, result));
+
+                // The result lives in the correlation list; closing it as lastResult would
+                // invalidate the entry before the next lookup can reuse it.
+                lastResult = null;
+                lastResultSession = null;
+            }
+            else
+            {
+                lastParameters = parameters;
+                lastCorrelationValues = correlationValues;
+                lastResult = result;
+                lastResultSession = GetSession();
+                lastInPredicateSortTypes = inPredicateSortTypes;
+                lastEvaluated = now;
+                lastLimit = limit;
+            }
         }
         else
         {
@@ -384,12 +451,20 @@ public abstract class Query : Prepared
             // Determinism first avoids traversing the port's recursive CTE table graph;
             // recursive CTEs are non-deterministic, so the reference's cache decision is unchanged.
             if (!IsEverything(ExpressionVisitor.DeterministicVisitor)
-                || !IsEverything(ExpressionVisitor.IndependentVisitor)
+                || (!IsEverything(ExpressionVisitor.IndependentVisitor) && !correlationCacheEnabled)
                 || GetMaxDataModificationId() == long.MaxValue) noCache = true;
             cacheableChecked = true;
         }
         return noCache;
     }
+
+    private bool correlationCacheEnabled;
+
+    /// <summary>
+    /// Allows result reuse for a deterministic correlated subquery when the caller supplies a
+    /// key of all enclosing values the subquery reads (D-059).
+    /// </summary>
+    internal void EnableCorrelationCache() => correlationCacheEnabled = true;
 
     /// <summary>Gets the maximum table/expression and snapshot data modification id.</summary>
     public long GetMaxDataModificationId()
@@ -425,6 +500,16 @@ public abstract class Query : Prepared
     private void ResetLastResult()
     {
         lastParameters = null;
+        lastCorrelationValues = null;
+        if (correlatedResults is not null)
+        {
+            foreach (CorrelatedResult cached in correlatedResults)
+            {
+                cached.Result.Close();
+            }
+        }
+
+        correlatedResults = null;
         lastResult = null;
         lastResultSession = null;
         lastInPredicateSortTypes = null;
@@ -469,6 +554,24 @@ public abstract class Query : Prepared
         return true;
     }
 
+    private static bool SameCorrelationValues(Value?[]? values, Value?[]? lastValues)
+    {
+        if (lastValues is null || values is null || values.Length != lastValues.Length)
+        {
+            return values is null && lastValues is null;
+        }
+
+        for (int i = 0; i < values.Length; i++)
+        {
+            if (lastValues[i] is Value value && !value.Equals(values[i]))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
     private static bool SameSortTypes(int[]? a, int[]? b)
     {
         if (ReferenceEquals(a, b))
@@ -490,6 +593,24 @@ public abstract class Query : Prepared
         }
 
         return true;
+    }
+
+    private sealed class CorrelatedResult(
+        SessionLocal session,
+        Value?[] values,
+        Value?[] parameters,
+        int[]? sortTypes,
+        long limit,
+        long evaluated,
+        ResultInterface result)
+    {
+        internal SessionLocal Session { get; } = session;
+        internal Value?[] Values { get; } = values;
+        internal Value?[] Parameters { get; } = parameters;
+        internal int[]? SortTypes { get; } = sortTypes;
+        internal long Limit { get; } = limit;
+        internal long Evaluated { get; } = evaluated;
+        internal ResultInterface Result { get; } = result;
     }
 
     private void CloseLastResult()
@@ -535,11 +656,13 @@ public abstract class Query : Prepared
         long maxDataModificationId = GetMaxDataModificationId();
         if (lastExists is not null && ReferenceEquals(lastExistsSession, GetSession())
             && isStable && maxDataModificationId <= lastEvaluated
-            && SameParameters(parameters, lastParameters)) return lastExists.Value;
+            && SameParameters(parameters, lastParameters)
+            && SameCorrelationValues(null, lastCorrelationValues)) return lastExists.Value;
         bool exists = ExecuteExists();
         if (isStable && maxDataModificationId <= now)
         {
             lastParameters = parameters;
+            lastCorrelationValues = null;
             lastExists = exists;
             lastExistsSession = GetSession();
             lastEvaluated = now;

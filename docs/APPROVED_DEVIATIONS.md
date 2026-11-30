@@ -1018,3 +1018,28 @@ partition keys по `Column` и `TableFilter`; все оконные выраж�
 8 m 18 s → 5 m 08.8 s (19363 passed / 195 skipped, −38%, ≈1.61×).
 Регрессии: `DerivedTableWindowPushdownTests`,
 `DerivedTableWindowExecutionOracleTests`, `DerivedTableWindowPerformanceTests`.
+
+### D-059. Bounded cache для детерминированного correlated IN-subquery (2026-11-30)
+
+Виза пользователя на изменение движка выдана в этом же потоке. Java H2 2.5
+отключает `Query.query` result cache для correlated-подзапросов completely.
+Порт сохраняет тот же запрет по умолчанию, но для `ConditionInQuery` включает
+ограниченный cache результата по значениям внешних колонок, когда подзапрос
+детерминирован, не содержит вложенных подзапросов и все внешние зависимости
+являются прямыми `ExpressionColumn` уровня 1 из select/WHERE/HAVING/QUALIFY/ORDER BY.
+Внешние колонки уровня 2+ (grandparent, nested LATERAL) не кешируются: их значение
+меняется без повторной подготовки IN-подзапроса. Если внешний select является
+GROUP BY/window-запросом, значение внешней колонки вычисляется на стадии
+групп/окна и также не кешируется. Внутренний IN-запрос с GROUP BY/window или
+DISTINCT ON тоже остаётся на эталонном пути.
+
+Ключ включает значения внешних колонок, параметры, sort types, limit и session;
+инвалидация идёт через существующий `maxDataModificationId` и `ResetLastResult`.
+Размер кеша 128 записей, затем он очищается. Недетерминированные UDF, window,
+вложенные подзапросы и correlation выше первого уровня остаются на эталонном
+пути без кеша.
+
+Для SQL из `NorthwindWhereQueryH2Test.Where_contains_on_navigation` число
+выполнений внутреннего IN-подзапроса сокращается с 38 523 до числа уникальных
+внешних `CustomerID`; прямой холодный прогон 12.8 s → 130 ms. Регрессия —
+`CorrelatedInSubqueryTests`: повторные выполнения, изменение данных и work-count.

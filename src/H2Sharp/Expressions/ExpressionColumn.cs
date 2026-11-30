@@ -149,6 +149,15 @@ public sealed class ExpressionColumn : Expression
         return column;
     }
 
+    /// <summary>The query level of this reference, for correlated-result caching.</summary>
+    internal int GetQueryLevel() => queryLevel;
+
+    /// <summary>The value this reference reads from its enclosing row.</summary>
+    internal Value? GetOuterValue() => columnResolver?.GetValue(column!);
+
+    /// <summary>The select of the enclosing row, or null.</summary>
+    internal Command.Query.Select? GetOuterSelect() => columnResolver?.GetSelect();
+
     /// <summary>
     /// The exception the reference's <c>getColumnException</c> builds: the column's own name,
     /// qualified with the table and the schema it was written with. The EXCEPT list of a

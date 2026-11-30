@@ -16777,6 +16777,7 @@ SQL не гарантирует порядок среди равных ключ�
 LINQ-стабильности было бы нечестно по отношению к H2 2.5. Причина падений
 split-тестов — недетерминированный `ORDER BY` самих тестов EF Core; баг-репорт
 заведён upstream: https://github.com/dotnet/efcore/issues/39848.
+Исправление оформлено PR https://github.com/dotnet/efcore/pull/39861.
 
 В провайдере добавлены детерминирующие `ThenBy` в split include-тесты.
 Движковый тест `SplitQueryEngineTests` использует честный `ORDER BY o.OrderID`
@@ -16827,3 +16828,50 @@ branch aliases, обнаруженный при подготовке измер�
 `start=12:04:42.197`, `finish=12:09:51.004`, итог **5 m 08.8 s**. Baseline до
 изменения — **8 m 18 s** при том же составе тестов: ускорение **3 m 09 s**,
 **38%**, ≈**1.61×**. Профильные include-тесты: 24/24 на net9 и 24/24 на net10.
+
+### Correlated IN-subquery cache (D-059, 2026-11-30)
+
+Следующий hotspot после D-058 — `NorthwindWhereQueryH2Test.Where_contains_on_navigation`
+(21–22 с за sync/async тест). SQL использует `EXISTS (SELECT 1 FROM Customers c
+WHERE o.OrderID IN (SELECT o0.OrderID FROM Orders o0 WHERE c.CustomerID=o0.CustomerID))`.
+Прямой замер: порт 12.8 s cold / 2 ms warm, Java H2 2.0 s cold; 830 вызовов
+EXISTS и 38 523 выполнения внутреннего IN-subquery.
+
+Добавлен узкий D-059 cache результата детерминированного `ConditionInQuery`:
+ключ из значений внешних колонок + параметров + sort types + limit + session,
+инвалидация по modification id через `ResetLastResult`, максимум 128 записей.
+Недетерминированные выражения, window, вложенные подзапросы и correlation,
+которую нельзя выразить прямыми `ExpressionColumn`, остаются без кеша, как в
+эталоне. Прямой cold-прогон SQL: 12.8 s → 130 ms.
+
+Регрессия: `CorrelatedInSubqueryTests` — повтор запроса, UPDATE внешних данных
+и work-count; связанные `QueryResultCache`/`InQuery` тесты 5/5.
+
+Уточнение guard после полного EF-прогона: кеш D-059 применяется только к внешним
+колонкам уровня 1. Запрос `ComplexNavigationsQueryH2Test.Let_let_contains_from_outer_let`
+использует grandparent-колонку уровня 2 внутри LATERAL и выявил stale result
+(22 ожидалось, 13 получено); такие формы теперь остаются на эталонном пути.
+После сужения guard тест зелёный, целевой correlated-IN work-count сохранён.
+
+D-059 итог: полный EF Functional net9 после всех финальных guard-ов — **19363
+passed / 0 failed / 195 skipped**, xUnit duration **4 m 29 s**, TRX window
+**4 m 40.1 s**. Для сравнения по TRX: baseline до D-058 — 8 m 28.3 s, после
+D-058 — 5 m 08.8 s. Ускорение относительно baseline: **−44.9%** (≈1.82×);
+относительно D-058: **−9.3%**. Целевой `Where_contains_on_navigation`:
+пара sync+async — 37 s → 3 s общего прогона (включая discovery).
+
+Дополнительный guard D-059: outer select с GROUP BY/window не кешируется.
+Conformance `predicates/in.sql` (line 82, `4 in(select a.id) ... group by a.id`)
+дал 4/FALSE вместо 4/TRUE; после запрета кеша для grouped outer —
+`ScriptConformancePrefixTests` 44/44, `CorrelatedInSubqueryTests` 1/1.
+Полный core до этого guard: 6848 passed / 1 failed из-за этого случая;
+после исправления полный core не перезапускался, targeted conformance зелёный.
+
+D-059 regression coverage: новый `CorrelatedInSubqueryGroupOracleTests` — grouped
+outer select с коррелированным `IN` в select list; explicit rows и JVM oracle.
+
+Финальный D-059 gate: полный protected core — **6851 passed / 0 failed /
+13 skipped**, total 6864, sequential duration **10 m 39 s**. Включены
+`CorrelatedInSubqueryTests` (2) и `CorrelatedInSubqueryGroupOracleTests` (2).
+Полный EF Functional net9 после всех guard-ов — **19363 passed / 0 failed /
+195 skipped**, xUnit **4 m 29 s** (TRX window 4 m 40.1 s).

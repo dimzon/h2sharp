@@ -2116,6 +2116,19 @@ public sealed class Select : Query
     /// <returns>the condition, or null</returns>
     public Expression? GetCondition() => condition;
 
+    /// <summary>Gets HAVING, including the copy moved into the select list.</summary>
+    internal Expression? GetHavingExpression()
+        => having ?? (havingIndex >= 0 ? expressions[havingIndex] : null);
+
+    /// <summary>Gets the original ORDER BY expressions, when the query has any.</summary>
+    internal List<QueryOrderBy>? GetOrderList() => orderList ?? sort?.GetOrderList();
+
+    /// <summary>Gets the table filters of the plan, for correlation collection.</summary>
+    internal IReadOnlyList<Tables.TableFilter> GetTableFilters() => filters;
+
+    /// <summary>Whether the query has DISTINCT ON expressions.</summary>
+    internal bool HasDistinctOn() => distinctExpressions is not null;
+
     /// <inheritdoc/>
     public override void AddGlobalCondition(Parameter param, int columnId, int comparisonType)
     {
