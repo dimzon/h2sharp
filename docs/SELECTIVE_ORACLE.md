@@ -13,7 +13,10 @@ upstream-коммиты, которые перенесены в код. Это �
 `H2_COMMIT.txt`; это воспроизводимый jar для проверки выбранного контракта.
 
 Pin оракула: `reference/H2_SELECTIVE_ORACLE_COMMIT.txt` =
-`9c8639574c46af3016fac7f02fa786e2a8c3557d`.
+`956215ebc0f5edd2e6dabb24c905ae4480177cc4` — это хэш **дерева** финального
+состояния, не коммита: cherry-pick ставит текущую committer-date, поэтому хэш
+коммита меняется между сборками, а дерево — единственная стабильная
+идентичность (файл называется COMMIT исторически).
 
 ## Как собрать
 
@@ -40,7 +43,7 @@ bash tools/oracle/build-selective-oracle.sh artifacts/reference-selective \
 2. проверяет базовый коммит `27c51709`;
 3. применяет 18 выбранных коммитов в том же порядке, в котором они идут в upstream;
 4. разрешает известные конфликты в пользу финальной формы upstream;
-5. проверяет, что HEAD равен pin из `reference/H2_SELECTIVE_ORACLE_COMMIT.txt`.
+5. проверяет, что дерево HEAD равно pin из `reference/H2_SELECTIVE_ORACLE_COMMIT.txt`.
 
 Включены: `f345881e`, `fd3b1921`, `c02e1ec9`, `919de70d4`, `c1c67c62`,
 `1ee3a2ad`, `70831ecb`, `d2f7ca35`, `e7e7a3ffd`, `b765a65b1`, `2f377531`,

@@ -38,12 +38,15 @@ public sealed class MvStoreSerializationVersionRegressionTests : StoreTestBase
         Task<long>? secondCommit = null;
         try
         {
-            Assert.True(valueType.Entered.Wait(TimeSpan.FromSeconds(5)), "value serialization did not start");
+            // The waits pin the version-hold semantics, not scheduling latency: on a loaded
+            // two-core runner the queued commits can wait for a thread pool thread well past
+            // a five-second window, so these observation windows stay generous.
+            Assert.True(valueType.Entered.Wait(TimeSpan.FromSeconds(30)), "value serialization did not start");
             long serializingVersion = Volatile.Read(ref oldest);
 
             map.Put(1, 3);
             secondCommit = Task.Run(() => store.TryCommit());
-            Assert.True(secondCommit.Wait(TimeSpan.FromSeconds(5)), "the next commit did not queue");
+            Assert.True(secondCommit.Wait(TimeSpan.FromSeconds(30)), "the next commit did not queue");
             Assert.Equal(serializingVersion, Volatile.Read(ref oldest));
         }
         finally
@@ -51,8 +54,8 @@ public sealed class MvStoreSerializationVersionRegressionTests : StoreTestBase
             valueType.Release.Set();
         }
 
-        Assert.True(firstCommit.Wait(TimeSpan.FromSeconds(10)));
-        Assert.True(secondCommit!.Wait(TimeSpan.FromSeconds(10)));
+        Assert.True(firstCommit.Wait(TimeSpan.FromSeconds(30)));
+        Assert.True(secondCommit!.Wait(TimeSpan.FromSeconds(30)));
         store.Close();
 
         using MVStore reopened = MVStore.Open(fileName);
@@ -84,7 +87,7 @@ public sealed class MvStoreSerializationVersionRegressionTests : StoreTestBase
             if (Volatile.Read(ref armed) != 0 && Interlocked.Exchange(ref blockedOnce, 1) == 0)
             {
                 Entered.Set();
-                if (!Release.Wait(TimeSpan.FromSeconds(10)))
+                if (!Release.Wait(TimeSpan.FromSeconds(30)))
                 {
                     throw new TimeoutException("blocked value serialization was not released");
                 }

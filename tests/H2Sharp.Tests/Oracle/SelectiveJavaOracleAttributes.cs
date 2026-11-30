@@ -63,7 +63,9 @@ public class SelectiveJavaOracleFactAttribute : JavaOracleFactAttribute
         start.ArgumentList.Add("-C");
         start.ArgumentList.Add(checkout);
         start.ArgumentList.Add("rev-parse");
-        start.ArgumentList.Add("HEAD");
+        // The pin is the tree of the final state: cherry-picks carry the current committer
+        // date, so the commit hash differs between rebuilds and the tree is what survives.
+        start.ArgumentList.Add("HEAD^{tree}");
 
         try
         {
@@ -91,7 +93,7 @@ public class SelectiveJavaOracleFactAttribute : JavaOracleFactAttribute
             string actual = stdout.GetAwaiter().GetResult().Trim();
             return string.Equals(actual, expected, StringComparison.OrdinalIgnoreCase)
                 ? null
-                : $"selective oracle is at {actual}, expected {expected}";
+                : $"selective oracle tree is {actual}, expected {expected}";
         }
         catch (Exception e) when (e is IOException or InvalidOperationException or System.ComponentModel.Win32Exception)
         {

@@ -6,7 +6,10 @@
 set -euo pipefail
 
 BASE=27c51709fef687bc064f23c8dd495b566c69bb93
-EXPECTED=9c8639574c46af3016fac7f02fa786e2a8c3557d
+# The tree of the final state, not a commit: cherry-picks carry the current
+# committer date, so the commit hash differs between machines and the tree is
+# the only identity that survives a rebuild.
+EXPECTED=956215ebc0f5edd2e6dabb24c905ae4480177cc4
 SOURCE=${2:-https://github.com/h2database/h2database.git}
 OUT=${1:?usage: build-selective-oracle.sh <output-dir> [source-repo]}
 
@@ -68,10 +71,10 @@ for commit in "${COMMITS[@]}"; do
   fi
 done
 
-actual=$(git -C "$OUT" rev-parse HEAD)
+actual=$(git -C "$OUT" rev-parse 'HEAD^{tree}')
 if [[ "$actual" != "$EXPECTED" ]]; then
-  echo "selective oracle HEAD $actual does not match pin $EXPECTED" >&2
+  echo "selective oracle tree $actual does not match pin $EXPECTED" >&2
   exit 1
 fi
 
-echo "selective oracle ready at $actual"
+echo "selective oracle ready, tree $actual"
