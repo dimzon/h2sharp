@@ -809,6 +809,8 @@ connection.Open();
 Доступны `RegisterUdf` арности 0–8 с обычными `Func<...>` (без собственных delegate-типов),
 `RegisterAggregate(name, IH2AggregateProvider)`, `RegisterHashAlgorithm(name, Func<HashAlgorithm>)`,
 `RegisterRandomGenerator(Func<long?, Random>)`, `RegisterUuidGenerator(Func<int, Guid>)`.
+Если аргумент объявлен nullable-типом (`int?`, `DateOnly?`, `JsonElement?`), SQL `NULL`
+передаётся в функцию как `null`; для non-nullable типа `NULL` по-прежнему ошибка.
 
 ### Табличные UDF, CSVREAD и CSVWRITE
 

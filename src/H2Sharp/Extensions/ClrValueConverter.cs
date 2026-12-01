@@ -49,6 +49,11 @@ internal static class ClrValueConverter
     internal static object? FromValue(Value value, Type target)
     {
         Type underlying = Nullable.GetUnderlyingType(target) ?? target;
+        if (value is ValueNull && Nullable.GetUnderlyingType(target) is not null)
+        {
+            return null;
+        }
+
         if (underlying == typeof(bool)) return value.GetBoolean();
         if (underlying == typeof(byte)) return checked((byte)value.GetInt());
         if (underlying == typeof(sbyte)) return checked((sbyte)value.GetInt());
@@ -76,6 +81,11 @@ internal static class ClrValueConverter
         if (underlying == typeof(byte[])) return value.GetBytes();
         if (underlying == typeof(JsonElement))
         {
+            if (value is ValueNull)
+            {
+                return null;
+            }
+
             using JsonDocument document = JsonDocument.Parse(value.GetString()!);
             return document.RootElement.Clone();
         }
