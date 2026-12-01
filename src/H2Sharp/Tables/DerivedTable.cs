@@ -77,6 +77,24 @@ public sealed class DerivedTable : QueryExpressionTable
     public override Query? GetTopQuery() => topQuery;
 
     /// <summary>
+    /// Resolves the types of columns that were not known when the table was created, now
+    /// that the lateral query has been mapped against its enclosing query.
+    /// </summary>
+    internal void UpdateColumnTypes()
+    {
+        Column[] columnList = GetColumns();
+        Expression[] expressions = viewQuery!.GetExpressions();
+        int count = System.Math.Min(columnList.Length, expressions.Length);
+        for (int i = 0; i < count; i++)
+        {
+            if (columnList[i].GetTypeInfo().GetValueType() == H2Sharp.Values.Value.Unknown)
+            {
+                columnList[i].SetType(expressions[i].GetTypeInfo());
+            }
+        }
+    }
+
+    /// <summary>
     /// Whether the derived table reads an enclosing row (D-057).
     /// </summary>
     public bool IsLateral => lateral;

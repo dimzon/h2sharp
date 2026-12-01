@@ -131,6 +131,36 @@ public sealed class LateralTableExpressionTests
         Assert.Equal([1], ids);
     }
 
+    [Fact]
+    public void Distinct_lateral_select_can_project_an_outer_column()
+    {
+        using H2Connection connection = new(
+            $"Data Source=lateral_distinct_{Guid.NewGuid():N};Storage=Memory");
+        connection.Open();
+        Execute(connection, "CREATE TABLE T(ID INT, A INT ARRAY)");
+        Execute(connection, "INSERT INTO T VALUES (1, ARRAY[10, 20]), (2, ARRAY[30])");
+
+        using DbCommand command = connection.CreateCommand();
+        command.CommandText = """
+            SELECT "T"."ID", (
+                SELECT CAST(COUNT(*) AS integer)
+                FROM LATERAL (
+                    SELECT DISTINCT "T"."ID", "u"."value"
+                    FROM LATERAL UNNEST("T"."A") "u"("value")
+                ) AS "x")
+            FROM "T"
+            ORDER BY "T"."ID"
+            """;
+        List<int> counts = [];
+        using DbDataReader reader = command.ExecuteReader();
+        while (reader.Read())
+        {
+            counts.Add(reader.GetInt32(1));
+        }
+
+        Assert.Equal([2, 1], counts);
+    }
+
     private static H2Connection CreateSeeded()
     {
         H2Connection connection = new(

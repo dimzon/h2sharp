@@ -1,5 +1,18 @@
 # MIGRATION STATUS — рабочая памятка
 
+### LATERAL-производная таблица и колонка внешнего запроса (2026-12-01)
+
+`QueryExpressionTable.InitColumns` отвергал колонку с неизвестным типом. LATERAL-запрос
+`SELECT DISTINCT j.ID ...` проецирует колонку внешнего запроса, которая до `MapColumns`
+ещё не связана, поэтому `DISTINCT` падал с `Unknown data type`. Для LATERAL-производной
+таблицы тип такой колонки теперь остаётся неизвестным до маппинга; после
+`TableFilter.MapColumns` вызывается `DerivedTable.UpdateColumnTypes`, который заполняет
+типы из уже связанных выражений.
+
+* Тест: `LateralTableExpressionTests.Distinct_lateral_select_can_project_an_outer_column`.
+* EF-провайдер: `JsonQueryH2Test` — 475 passed / 7 skipped; снят классовый
+  `BlockedByPort`, на методе остался только `SelectMany`-кейс с identity resolution.
+
 ### IN-подзапрос с табличной функцией и LATERAL (2026-12-01)
 
 `ConditionInQuery` включал кэш коррелированных результатов и преобразование результата

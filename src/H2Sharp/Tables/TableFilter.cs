@@ -1435,6 +1435,7 @@ public class TableFilter : ColumnResolver
             // by one, the derived table is also passed as a resolver, and mapping its body
             // against itself would bind an inner name to the table being built.
             derived.GetQuery().MapColumns(resolver, level, outer);
+            derived.UpdateColumnTypes();
         }
 
         if (joinCondition is not null)
