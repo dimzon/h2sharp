@@ -128,6 +128,9 @@ public abstract class Query : Prepared
     /// <summary>Whether this query produces an IN predicate value list.</summary>
     public bool IsInPredicateResult() => inPredicateSortTypes is not null;
 
+    /// <summary>Stops treating the result as an IN predicate value list.</summary>
+    internal void ClearInPredicateResult() => inPredicateSortTypes = null;
+
     /// <summary>Sets the ordering of an IN predicate value list.</summary>
     public void SetInPredicateResultSortTypes(int[] sortTypes) => inPredicateSortTypes = sortTypes;
 

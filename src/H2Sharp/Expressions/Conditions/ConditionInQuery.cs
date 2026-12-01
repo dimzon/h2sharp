@@ -27,6 +27,8 @@ public sealed class ConditionInQuery : PredicateWithSubquery
 
     private List<ExpressionColumn>? outerColumns;
 
+    private bool forceSlowLookup;
+
     /// <summary>Creates a quantified comparison with a subquery.</summary>
     public ConditionInQuery(
         Expression left, bool not, bool whenOperand, Query query, bool all, int compareType)
@@ -70,7 +72,7 @@ public sealed class ConditionInQuery : PredicateWithSubquery
         }
 
         // DbSettings is not ported; optimizeInSelect's reference default is true.
-        if (all || compareType != Comparison.Equal)
+        if (all || compareType != Comparison.Equal || forceSlowLookup)
         {
             return GetValueSlow(session, rows, left);
         }
@@ -180,6 +182,16 @@ public sealed class ConditionInQuery : PredicateWithSubquery
 
         foreach (Tables.Table table in query.GetTables())
         {
+            if (table is Tables.FunctionTable)
+            {
+                // A table function may read the enclosing row while it runs (LATERAL, D-057);
+                // the result must not be reused across outer rows or converted to a value list.
+                query.DisableCache();
+                query.ClearInPredicateResult();
+                forceSlowLookup = true;
+                return;
+            }
+
             if (table is Tables.QueryExpressionTable)
             {
                 return;

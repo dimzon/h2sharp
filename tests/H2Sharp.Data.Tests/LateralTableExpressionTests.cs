@@ -101,6 +101,36 @@ public sealed class LateralTableExpressionTests
         Assert.Equal(1L, reader.GetInt64(1));
     }
 
+    [Fact]
+    public void In_predicate_reads_a_correlated_lateral_unnest_per_outer_row()
+    {
+        using H2Connection connection = new(
+            $"Data Source=lateral_unnest_in_{Guid.NewGuid():N};Storage=Memory");
+        connection.Open();
+        Execute(connection, "CREATE TABLE P(ID INT, INTS INT ARRAY)");
+        Execute(connection, "INSERT INTO P VALUES (1, ARRAY[11, 2]), (2, ARRAY[3])");
+
+        using DbCommand command = connection.CreateCommand();
+        command.CommandText = """
+            SELECT "P"."ID"
+            FROM "P"
+            WHERE 11 IN (
+                SELECT "i"."value"
+                FROM LATERAL UNNEST("P"."INTS") "i"("value")
+                WHERE "i"."value" > 1
+            )
+            """;
+
+        List<int> ids = [];
+        using DbDataReader reader = command.ExecuteReader();
+        while (reader.Read())
+        {
+            ids.Add(reader.GetInt32(0));
+        }
+
+        Assert.Equal([1], ids);
+    }
+
     private static H2Connection CreateSeeded()
     {
         H2Connection connection = new(

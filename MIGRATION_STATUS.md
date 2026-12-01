@@ -1,5 +1,18 @@
 # MIGRATION STATUS — рабочая памятка
 
+### IN-подзапрос с табличной функцией и LATERAL (2026-12-01)
+
+`ConditionInQuery` включал кэш коррелированных результатов и преобразование результата
+в IN value list для подзапроса, содержащего табличную функцию. Для `LATERAL UNNEST`
+результат зависит от текущей внешней строки, а fast lookup по value list строки не
+находил: `11 IN (SELECT i.value FROM LATERAL UNNEST(p.Ints) i ...)` возвращал false.
+Для подзапроса с `FunctionTable` кэш и value-list отключаются, сравнение идёт медленным
+путём по строкам; `EXISTS` с тем же подзапросом работал и раньше.
+
+* Тест: `LateralTableExpressionTests.In_predicate_reads_a_correlated_lateral_unnest_per_outer_row`.
+* EF-провайдер: `PrimitiveCollectionsQueryH2Test.Column_collection_Contains_over_subquery`
+  (2 теста) зелёный.
+
 ### Временные элементы SQL ARRAY (2026-12-01)
 
 `H2ValueMapper.ToArrayObject` приводил элементы массива к запрошенному CLR-типу через
