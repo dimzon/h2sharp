@@ -1,5 +1,18 @@
 # MIGRATION STATUS — рабочая памятка
 
+### Временные элементы SQL ARRAY (2026-12-01)
+
+`H2ValueMapper.ToArrayObject` приводил элементы массива к запрошенному CLR-типу через
+`Convert.ChangeType`. Для `TimeOnly[]`/`DateOnly[]` это падало: `ToObject(ValueTime)`
+отдаёт `TimeSpan`, а `TimeSpan` не реализует `IConvertible` до `TimeOnly`. Массивы
+теперь принимают временные пары явно (`TimeSpan`↔`TimeOnly`, `DateTime`↔`DateOnly`),
+скалярные числовые приведения остались прежними.
+
+* Тест: `H2ValueMapperBranchTests.ToArrayObjectAcceptsTemporalElementTypes`.
+* EF-провайдер: `NonSharedPrimitiveCollectionsQueryH2Test.Array_of_TimeOnly*`
+  (3 теста) зелёные; конвенция ставит `time(7) ARRAY`, потому что `TIME` без
+  precision в H2 2.5 хранит целые секунды.
+
 ### Параметры производной таблицы назначаются до подготовки (2026-12-01)
 
 `Parser.ReadDerivedTable` готовил производный запрос до `ToTable`, то есть до того, как

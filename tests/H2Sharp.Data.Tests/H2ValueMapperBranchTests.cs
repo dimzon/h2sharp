@@ -106,6 +106,22 @@ public sealed class H2ValueMapperBranchTests
     }
 
     [Fact]
+    public void ToArrayObjectAcceptsTemporalElementTypes()
+    {
+        Value times = H2ValueMapper.ToValue(
+            new List<TimeOnly> { new(12, 34, 56, 789) }, null);
+        Assert.Equal(
+            new[] { new TimeOnly(12, 34, 56, 789) },
+            H2ValueMapper.ToArrayObject((ValueArray)times, typeof(TimeOnly[])));
+
+        Value dates = H2ValueMapper.ToValue(
+            new List<DateOnly> { new(2024, 3, 5) }, null);
+        Assert.Equal(
+            new[] { new DateOnly(2024, 3, 5) },
+            H2ValueMapper.ToArrayObject((ValueArray)dates, typeof(DateOnly[])));
+    }
+
+    [Fact]
     public void ToValueRejectsMultidimensionalArraysAndUnknownTypes()
     {
         int[,] square = new int[2, 2];

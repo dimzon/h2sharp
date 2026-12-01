@@ -698,8 +698,9 @@ internal static class H2ValueMapper
                 if (element is not null && !target.IsInstanceOfType(element))
                 {
                     // Widening / checked narrowing for explicitly requested numeric arrays,
-                    // matching the reader's scalar numeric conversion convention.
-                    element = Convert.ChangeType(element, target, CultureInfo.InvariantCulture);
+                    // matching the reader's scalar numeric conversion convention. Temporal
+                    // arrays accept the CLR shapes the scalar projection may have chosen.
+                    element = ConvertArrayElement(element, target);
                 }
             }
 
@@ -707,6 +708,48 @@ internal static class H2ValueMapper
         }
 
         return result;
+    }
+
+    private static object ConvertArrayElement(object element, Type target)
+    {
+        if (target == typeof(TimeOnly))
+        {
+            return element switch
+            {
+                TimeSpan span => TimeOnly.FromTimeSpan(span),
+                DateTime dateTime => TimeOnly.FromDateTime(dateTime),
+                _ => Convert.ChangeType(element, target, CultureInfo.InvariantCulture)
+            };
+        }
+
+        if (target == typeof(DateOnly))
+        {
+            return element is DateTime dateTime
+                ? DateOnly.FromDateTime(dateTime)
+                : Convert.ChangeType(element, target, CultureInfo.InvariantCulture);
+        }
+
+        if (target == typeof(TimeSpan))
+        {
+            return element switch
+            {
+                TimeOnly time => time.ToTimeSpan(),
+                DateTime dateTime => dateTime.TimeOfDay,
+                _ => Convert.ChangeType(element, target, CultureInfo.InvariantCulture)
+            };
+        }
+
+        if (target == typeof(DateTime))
+        {
+            return element switch
+            {
+                DateOnly date => date.ToDateTime(TimeOnly.MinValue),
+                TimeOnly time => DateTime.MinValue.Add(time.ToTimeSpan()),
+                _ => Convert.ChangeType(element, target, CultureInfo.InvariantCulture)
+            };
+        }
+
+        return Convert.ChangeType(element, target, CultureInfo.InvariantCulture);
     }
 
     // Approved CLR adaptation: SQL ROW reads as an object array, one mapped value per field.
