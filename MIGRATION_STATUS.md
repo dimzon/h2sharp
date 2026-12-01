@@ -16770,6 +16770,31 @@ names, self-join, LIMIT/OFFSET и несколько внешних aliases). П
 `ComplexNavigationsQueryH2Test` — 616/0, четыре TPC/TPT many-to-many suite —
 956 passed / 16 skipped.
 
+### Табличные UDF в LATERAL и вложенных SELECT (D-057, 2026-11-30)
+
+Провайдер EF Core ставит зарегистрированный табличный UDF `____ef_json_each`
+справа от LATERAL и читает им внешнюю колонку из скалярного подзапроса.
+Парсер теперь принимает любой табличный UDF после LATERAL, а не только
+`UNNEST`/`TABLE`, и помечает функции внутри LATERAL-тела; провайдер выпускает
+`FROM LATERAL` и для такого UDF во вложенном SELECT.
+Аргументы такой функции не оптимизируются при построении `FunctionTable`:
+он ещё не видит внешнюю строку, поэтому шаблон колонок получается вызовом
+UDF с NULL-аргументами, а реальные значения передаются при выполнении.
+Derived table или ветка set-operation, содержащая такой элемент, ждёт
+внешнего маппинга (`NeedsOuterMapping`), а LATERAL derived table не
+маппится сама на себя. Колонка табличного UDF может быть объявлена как
+`JsonElement` — она получает SQL-тип JSON, который `DbDataReader.GetStream`
+читает как документ.
+
+Регрессия: `LateralTableUdfTests` (LEFT JOIN LATERAL UDF, UDF как
+единственный FROM коррелированного подзапроса, коррелированный UNNEST
+в derived table и в ветке INTERSECT).
+
+Полный gate провайдера EF Core без `BlockedByPort`: 19367 passed / 0 failed /
+195 skipped (4 м 28 с). Blocked-набор после слайса: 912 failed / 1061 passed /
+38 skipped (было 930 / 1043 / 38); исчезли 14 `getResolver` и большинство
+`Column ... not found` в JSON/primitive collections.
+
 ### Порядок строк и split-запросы (2026-11-29)
 
 `Utils.SortTopN` сохранён в эталонном виде (partial quicksort + stable window):

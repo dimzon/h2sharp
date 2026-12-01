@@ -471,6 +471,26 @@ public sealed partial class Parser
     private List<Tables.ColumnResolver>? lateralResolvers;
 
     /// <summary>
+    /// How many LATERAL bodies are being parsed. The enclosing resolvers are not known yet
+    /// when LATERAL is the first FROM item, but its table functions are lateral all the same
+    /// (D-057).
+    /// </summary>
+    private int lateralBodyDepth;
+
+    /// <summary>
+    /// How many SELECT statements are being read. A table function in a nested SELECT may
+    /// read a column of the enclosing one.
+    /// </summary>
+    private int selectDepth;
+
+    /// <summary>
+    /// The select depth of the body of the derived table being parsed, or 0. A LATERAL item
+    /// directly in that body is bound by the enclosing query; a LATERAL item in a scalar
+    /// subquery nested there is bound by that subquery as usual.
+    /// </summary>
+    private int derivedBodyDepth;
+
+    /// <summary>
     /// The parameters read so far, in the order their placeholders appear.
     /// </summary>
     private List<Expressions.Parameter> parameterList = [];
@@ -2621,7 +2641,9 @@ public sealed partial class Parser
 
         if (IsWord("UNNEST", consume: false)
             || IsWord("TABLE", consume: false)
-            || IsWord("TABLE_DISTINCT", consume: false))
+            || IsWord("TABLE_DISTINCT", consume: false)
+            || (Current.IsIdentifier && position + 1 < tokens.Count
+                && tokens[position + 1].TokenType == Token.OpenParen))
         {
             return ReadLateralFunctionTable(session, select, outer);
         }
@@ -2641,12 +2663,18 @@ public sealed partial class Parser
         string name = Current.AsIdentifier!;
         Read();
         Read();
-        Expressions.Functions.Table.ArrayTableFunction function =
+        // A registered table UDF (the provider's JSON table function among them) is just
+        // another table function on the right of LATERAL; its arguments read the outer filter
+        // the same way UNNEST's do (D-057).
+        Expressions.Functions.Table.TableFunction function =
             name.Equals("UNNEST", StringComparison.OrdinalIgnoreCase)
                 ? ReadUnnestFunction()
-                : ReadTableFunction(name.Equals("TABLE", StringComparison.OrdinalIgnoreCase)
-                    ? Expressions.Functions.Table.ArrayTableFunction.Table
-                    : Expressions.Functions.Table.ArrayTableFunction.TableDistinct);
+                : name.Equals("TABLE", StringComparison.OrdinalIgnoreCase)
+                    || name.Equals("TABLE_DISTINCT", StringComparison.OrdinalIgnoreCase)
+                        ? ReadTableFunction(name.Equals("TABLE", StringComparison.OrdinalIgnoreCase)
+                            ? Expressions.Functions.Table.ArrayTableFunction.Table
+                            : Expressions.Functions.Table.ArrayTableFunction.TableDistinct)
+                        : ReadTableFunctionByName(name, schema: null);
         function.IsLateral = true;
         if (outer is not null)
         {
@@ -2658,8 +2686,39 @@ public sealed partial class Parser
         {
             IsLateral = true,
         };
+        if (outer is null && IsDerivedTableBody && select is not null)
+        {
+            // A LATERAL item without a left filter reads the enclosing query, so that query
+            // has to bind its columns when this SELECT is the body of a derived table.
+            select.NeedsOuterMapping = true;
+        }
+
         return ReadCorrelation(filter);
     }
+
+    /// <summary>
+    /// Whether a table function being read may read a column of an enclosing query: it is on
+    /// the right of LATERAL or inside a LATERAL body (D-057).
+    /// </summary>
+    private bool IsLateralFunctionContext()
+        => lateralResolvers is { Count: > 0 } || lateralBodyDepth > 0;
+
+    /// <summary>
+    /// Whether the current SELECT is the direct body of a derived table inside another query.
+    /// Only such a body waits for the enclosing query to bind its LATERAL items; a scalar
+    /// subquery maps its own outer references in the usual way.
+    /// </summary>
+    private bool IsDerivedTableBody
+        => derivedBodyDepth > 2 && selectDepth == derivedBodyDepth;
+
+    /// <summary>
+    /// Whether any branch of a parsed query holds a LATERAL item that waits for the
+    /// enclosing query to bind its outer columns (D-057).
+    /// </summary>
+    private static bool NeedsOuterMapping(Query.Query query)
+        => query.NeedsOuterMapping
+            || query is Query.SelectUnion union
+                && (NeedsOuterMapping(union.GetLeft()) || NeedsOuterMapping(union.GetRight()));
 
     private static List<Tables.ColumnResolver> MergeResolvers(
         List<Tables.ColumnResolver>? first, List<Tables.ColumnResolver> second)
@@ -2710,12 +2769,28 @@ public sealed partial class Parser
         Expect(Token.OpenParen, "(");
 
         BitSet outerUsedParameters = OpenParametersScope();
-        Query.Query query = ParseQueryExpression(prepare: false);
+        Query.Query query;
+        lateralBodyDepth++;
+        try
+        {
+            query = ParseQueryExpression(prepare: false);
+        }
+        finally
+        {
+            lateralBodyDepth--;
+        }
+
         List<Expressions.Parameter> queryParameters = CloseParametersScope(outerUsedParameters);
         Expect(Token.CloseParen, ")");
 
         query.IsLateral = true;
         query.NeedsOuterMapping = outer is null;
+        if (outer is null && IsDerivedTableBody && select is not null)
+        {
+            // A LATERAL body in a derived table reads its enclosing query through the
+            // derived table, so the enclosing query has to map this one as well (D-057).
+            select.NeedsOuterMapping = true;
+        }
         if (outer is null && select is not null)
         {
             query.LateralResolvers = select.LateralResolvers is { Count: > 0 }
@@ -3154,10 +3229,41 @@ public sealed partial class Parser
     private Tables.TableFilter ReadDerivedTable(SessionLocal session, Query.Select? select)
     {
         bool lateralScope = lateralResolvers is { Count: > 0 };
+        // A derived table of a nested SELECT may read the enclosing query, exactly as its
+        // nested SELECT does: its own LATERAL items report that through NeedsOuterMapping, so
+        // the parse has to stay unprepared until the enclosing query maps them (D-057).
+        bool deferPrepare = lateralScope || selectDepth > 1;
         BitSet outerUsedParameters = OpenParametersScope();
-        Query.Query query = ParseQueryExpression(prepare: !lateralScope);
+        Query.Query query;
+        if (lateralScope)
+        {
+            lateralBodyDepth++;
+        }
+
+        int savedDerivedBodyDepth = derivedBodyDepth;
+        derivedBodyDepth = selectDepth + 1;
+        try
+        {
+            query = ParseQueryExpression(prepare: !deferPrepare);
+        }
+        finally
+        {
+            derivedBodyDepth = savedDerivedBodyDepth;
+            if (lateralScope)
+            {
+                lateralBodyDepth--;
+            }
+        }
+
         List<Expressions.Parameter> queryParameters = CloseParametersScope(outerUsedParameters);
         Expect(Token.CloseParen, ")");
+        if (NeedsOuterMapping(query))
+        {
+            // A branch of a set operation may hold the LATERAL item; the set as a whole then
+            // waits for the enclosing query to bind that branch's outer columns (D-057).
+            query.NeedsOuterMapping = true;
+        }
+
         string? alias = ReadFromAlias();
         List<string>? derivedColumnNames = null;
         Tables.Column[]? columnTemplates = null;
@@ -3193,10 +3299,21 @@ public sealed partial class Parser
             query.DisableCache();
             query.SetNeverLazy(true);
         }
+        else if (query.NeedsOuterMapping)
+        {
+            // Its outer columns are bound by the enclosing query after this table is built;
+            // the result is row-dependent, so it is never cached or shared.
+            query.DisableCache();
+            query.SetNeverLazy(true);
+        }
+        else if (deferPrepare)
+        {
+            query.Prepare();
+        }
 
         Tables.Table table = query.ToTable(
             tableAlias, columnTemplates, queryParameters, forCreateView: false, topQuery: select,
-            lateral: lateralScope);
+            lateral: lateralScope || query.NeedsOuterMapping);
         Tables.TableFilter filter = new(
             session, table, tableAlias, rightsChecked: true, select, orderInFrom++, null);
         if (derivedColumnNames is not null)
@@ -3597,6 +3714,13 @@ public sealed partial class Parser
                 {
                     Expressions.Functions.Table.TableFunction function =
                         ReadTableFunctionByName(tableName, schemaExplicit ? schema : null);
+                    // A table function inside a LATERAL body (including a derived one) reads
+                    // the outer row just as the body does, so its arguments keep their outer
+                    // binding (D-057).
+                    // A table function in a subquery can read a column of the enclosing query,
+                    // as a PostgreSQL set-returning function does; its arguments are bound when
+                    // that query maps its outer references.
+                    function.IsLateral = IsLateralFunctionContext();
                     fromTable = new Tables.FunctionTable(
                         session.GetDatabase().GetMainSchema()!, session, function);
                 }
@@ -3655,6 +3779,12 @@ public sealed partial class Parser
         Tables.TableFilter buildFilter = new(
             session, fromTable, filterAlias,
             rightsChecked: true, select, orderInFrom++, indexHints);
+        if (fromTable is Tables.FunctionTable tableFunction
+            && tableFunction.GetFunction().IsLateral)
+        {
+            buildFilter.IsLateral = true;
+        }
+
         if (derivedColumnNames is not null)
         {
             buildFilter.SetDerivedColumns(derivedColumnNames);
@@ -5588,6 +5718,7 @@ public sealed partial class Parser
         currentSelect = select;
         currentPrepared = select;
         BitSet outerUsedParameters = OpenParametersScope();
+        selectDepth++;
         try
         {
             Query.Query result = ParseQuerySelectBody(select);
@@ -5596,6 +5727,7 @@ public sealed partial class Parser
         }
         finally
         {
+            selectDepth--;
             currentSelect = oldSelect;
             currentPrepared = oldPrepared;
         }

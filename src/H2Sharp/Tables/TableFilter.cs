@@ -1428,8 +1428,12 @@ public class TableFilter : ColumnResolver
             functionTable.GetFunction().MapColumns(resolver, level);
         }
 
-        if (table is DerivedTable { IsLateral: true } derived && derived.GetQuery().NeedsOuterMapping)
+        if (table is DerivedTable { IsLateral: true } derived && derived.GetQuery().NeedsOuterMapping
+            && !ReferenceEquals(resolver, this))
         {
+            // A lateral query cannot read its own table: when the select maps its filters one
+            // by one, the derived table is also passed as a resolver, and mapping its body
+            // against itself would bind an inner name to the table being built.
             derived.GetQuery().MapColumns(resolver, level, outer);
         }
 

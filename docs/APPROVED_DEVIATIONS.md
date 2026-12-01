@@ -988,13 +988,30 @@ to the outer filter, prepared after that binding, disabled from result
 caching and re-executed for every outer row by the existing join cursor.
 The frozen `docs/grammar.html` stays untouched as the reference oracle.
 
+The provider also puts registered .NET table UDFs on the right of LATERAL
+(`____ef_json_each`) and lets them read an enclosing row from a scalar subquery.
+The same scope therefore covers a table UDF after LATERAL, a table function
+inside a LATERAL body, and a table function after LATERAL in a nested SELECT
+whose argument still names an outer column. Such a function is built before the enclosing
+query maps that column, so its arguments are not optimized at construction
+time, the column template is obtained by calling the UDF with NULL arguments,
+and the real arguments are passed when the function runs for an outer row.
+A derived table or a set-operation branch that contains such an item waits for
+the enclosing query to map it (`NeedsOuterMapping`), and a LATERAL derived
+table is never mapped against its own alias. Table UDF columns may be declared
+as `System.Text.Json.JsonElement`, which maps to the engine's JSON type, so a
+provider function can answer a JSON document that is read as a stream.
+
 Regression: `LateralTableExpressionTests` and `LateralDerivedCorrelationTests`
-and `SplitQueryEngineTests` and `NestedDerivedOuterReferenceTests`
+and `LateralTableUdfTests` and `SplitQueryEngineTests` and
+`NestedDerivedOuterReferenceTests`
 in `H2Sharp.Data.Tests` (CROSS, LEFT, correlated UNNEST,
 scalar/derived correlation, nested joins, multiple enclosing aliases, SELECT without
 FROM and LATERAL plain tables, a grandparent column read from a derived table
-nested in a LATERAL body). Ties in ORDER BY remain implementation-dependent,
-as in the reference.
+nested in a LATERAL body, a table UDF on the right of LEFT JOIN LATERAL, a
+table UDF as the only FROM item of a correlated subquery, and a correlated
+UNNEST in a derived table and in a set-operation branch). Ties in ORDER BY
+remain implementation-dependent, as in the reference.
 
 ### D-058. Partition-key predicate pushdown before ROW_NUMBER (2026-11-30)
 

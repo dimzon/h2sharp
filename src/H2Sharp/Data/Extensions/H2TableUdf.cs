@@ -20,7 +20,11 @@ public sealed class H2TableUdfColumn
     /// Creates a column.
     /// </summary>
     /// <param name="name">the SQL column name</param>
-    /// <param name="type">the CLR type of the values; it is mapped to the SQL type</param>
+    /// <param name="type">
+    /// the CLR type of the values; it is mapped to the SQL type.
+    /// <see cref="System.Text.Json.JsonElement"/> maps to SQL JSON, so a row value is a JSON
+    /// document and the reader offers it as a stream.
+    /// </param>
     public H2TableUdfColumn(string name, Type type)
     {
         ArgumentNullException.ThrowIfNull(name);

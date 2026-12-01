@@ -39,6 +39,21 @@ internal sealed class UdfTableFunction : TableFunction
     /// <inheritdoc/>
     public override bool IsDeterministic() => definition.Deterministic;
 
+    /// <inheritdoc/>
+    public override void Optimize(SessionLocal session)
+    {
+        // A LATERAL UDF argument may contain an outer column inside another call, e.g.
+        // ____ef_json_query(t.Owned, 'path'). It is not mapped yet and the table's column
+        // template is built from NULL arguments, so leave the whole argument list as written
+        // until the function runs for an outer row (D-057).
+        if (IsLateral)
+        {
+            return;
+        }
+
+        base.Optimize(session);
+    }
+
     private ResultInterface Build(SessionLocal session, bool template)
     {
         // The rows are read inside the call, so the context covers both the columns the
@@ -48,7 +63,10 @@ internal sealed class UdfTableFunction : TableFunction
             Value[] values = new Value[args.Length];
             for (int i = 0; i < args.Length; i++)
             {
-                values[i] = args[i].GetValue(session);
+                // A LATERAL argument reads the current outer row, which does not exist while
+                // the table's columns are requested at prepare time (D-057). The callback sees
+                // NULL then; the real row is passed when the function is executed.
+                values[i] = template && IsLateral ? ValueNull.Instance : args[i].GetValue(session);
             }
 
             H2Sharp.Data.Extensions.H2TableUdfResult data = definition.Invoke(values);

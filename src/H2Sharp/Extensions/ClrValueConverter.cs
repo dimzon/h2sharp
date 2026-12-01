@@ -5,6 +5,7 @@
  * Value conversion for host-provided scalar functions.
  */
 using System;
+using System.Text.Json;
 using H2Sharp.Data;
 using H2Sharp.Message;
 using H2Sharp.Values;
@@ -37,6 +38,7 @@ internal static class ClrValueConverter
         if (type == typeof(Guid)) return TypeInfo.TypeUuid;
         if (type == typeof(DateTime)) return TypeInfo.TypeTimestamp;
         if (type == typeof(DateTimeOffset)) return TypeInfo.TypeTimestampTz;
+        if (type == typeof(JsonElement)) return TypeInfo.TypeJson;
         throw new TODOException(
             "IH2Extensions.RegisterUdf: the CLR type " + type.Name + " has no SQL value mapping yet");
     }
@@ -72,6 +74,12 @@ internal static class ClrValueConverter
 
         if (underlying == typeof(string)) return value.GetString();
         if (underlying == typeof(byte[])) return value.GetBytes();
+        if (underlying == typeof(JsonElement))
+        {
+            using JsonDocument document = JsonDocument.Parse(value.GetString()!);
+            return document.RootElement.Clone();
+        }
+
         if (underlying == typeof(Guid))
         {
             ValueUuid uuid = (ValueUuid)value.ConvertToType(TypeInfo.TypeUuid);
