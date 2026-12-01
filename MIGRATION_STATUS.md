@@ -16899,6 +16899,25 @@ primitive collections:
 `Lateral_union_branch_reads_an_outer_column_through_a_values_derived_table`,
 `Join_of_values_and_lateral_unnest_counts_duplicate_matches`).
 
+Продолжение D-057 (2026-12-01): коррелированный `VALUES` в скалярном
+подзапросе. `TableValueConstructor` в LATERAL-позиции держит колонки
+C1..Cn с типом NULL до внешнего маппинга, не строит таблицу до
+`OuterMappingComplete` и отвечает пустым `GetTables()`; провайдер выпускает
+`FROM LATERAL (VALUES ...)`. Признак `NeedsOuterMapping` теперь
+распространяется вверх по цепочке вложенных derived tables, иначе внешний
+resolver не доходил до аргумента LATERAL-функции через два и более уровня
+(`SELECT ... FROM (SELECT ... FROM (SELECT ... LATERAL UNNEST(p.Arr)))`).
+`DerivedTable.UpdateColumnTypes` заменяет и NULL-тип, а не только UNKNOWN:
+шаблон UNNEST до маппинга объявляет колонку NULL, и после связывания она
+должна получить реальный тип, иначе UNION снова схлопывается в NULL.
+ADO-слой: числовой геттер на нечисловом тексте бросает `InvalidCastException`
+(с `FormatException` внутри), как требует контракт ADO.NET; EF по этому типу
+выбирает сообщение с ожидаемым и фактическим типом.
+
+Регрессии: `Values_lateral_in_a_scalar_subquery_reads_an_outer_column`,
+`Union_with_a_lateral_slice_and_a_parameter_collection_counts_its_rows`,
+`NumericGettersRefuseTextThatIsNotANumberAsInvalidCast`.
+
 ### Порядок строк и split-запросы (2026-11-29)
 
 `Utils.SortTopN` сохранён в эталонном виде (partial quicksort + stable window):

@@ -3284,6 +3284,15 @@ public sealed partial class Parser
             query.NeedsOuterMapping = true;
         }
 
+        if (query.NeedsOuterMapping && select is not null)
+        {
+            // The derived table carries an outer reference, so the select that reads it is
+            // itself a LATERAL item from its own enclosing query's point of view (D-057).
+            // Without this, a chain of nested derived tables stops forwarding the resolver
+            // before it reaches the LATERAL function's argument.
+            select.NeedsOuterMapping = true;
+        }
+
         string? alias = ReadFromAlias();
         List<string>? derivedColumnNames = null;
         Tables.Column[]? columnTemplates = null;
@@ -3571,7 +3580,13 @@ public sealed partial class Parser
         bool cte)
     {
         SessionLocal current = query.GetSession();
-        query.Prepare();
+        if (!query.NeedsOuterMapping)
+        {
+            // A LATERAL body still waiting for its enclosing query cannot be prepared here:
+            // its rows may name an outer column that is bound only later (D-057).
+            query.Prepare();
+        }
+
         Expression[] expressions = query.GetExpressions();
         List<Tables.Column> columnTemplateList = [];
         for (int i = 0; i < expressions.Length; ++i)

@@ -316,6 +316,113 @@ public sealed class LateralTableExpressionTests
         Assert.Equal([(11, 11), (111, 111), (111, 111)], rows);
     }
 
+    [Fact]
+    public void Values_lateral_in_a_scalar_subquery_reads_an_outer_column()
+    {
+        using H2Connection connection = new(
+            $"Data Source=lateral_values_scalar_{Guid.NewGuid():N};Storage=Memory");
+        connection.Open();
+        Execute(connection, "CREATE TABLE B(ID INT)");
+        Execute(connection, "INSERT INTO B VALUES (9), (10)");
+
+        using DbCommand command = connection.CreateCommand();
+        command.CommandText = """
+            SELECT "B"."ID" FROM "B" WHERE (
+                SELECT CAST(COUNT(*) AS integer)
+                FROM LATERAL (VALUES (7), ("B"."ID")) AS "V"("X")
+                WHERE "V"."X" > 8) = 1
+            ORDER BY "B"."ID"
+            """;
+        List<int> ids = [];
+        using DbDataReader reader = command.ExecuteReader();
+        while (reader.Read())
+        {
+            ids.Add(reader.GetInt32(0));
+        }
+
+        Assert.Equal([9, 10], ids);
+    }
+
+    [Fact]
+    public void Left_join_lateral_where_false_keeps_a_null_row_without_ordinality()
+    {
+        using H2Connection connection = new(
+            $"Data Source=lateral_unnest_false_{Guid.NewGuid():N};Storage=Memory");
+        connection.Open();
+        Execute(connection, "CREATE TABLE P(ID INT PRIMARY KEY, A INT ARRAY)");
+        Execute(connection, "INSERT INTO P VALUES (1, ARRAY[]), (2, ARRAY[NULL, 1])");
+
+        using DbCommand command = connection.CreateCommand();
+        command.CommandText = """
+            SELECT "P"."ID", "N1"."VALUE", "N1"."ORD"
+            FROM "P"
+            LEFT JOIN LATERAL (
+                SELECT "N"."VALUE", "N"."ORD"
+                FROM LATERAL UNNEST("P"."A") WITH ORDINALITY "N"("VALUE", "ORD")
+                WHERE FALSE
+            ) AS "N1" ON TRUE
+            ORDER BY "P"."ID"
+            """;
+        List<(int, bool, bool)> rows = [];
+        using DbDataReader reader = command.ExecuteReader();
+        while (reader.Read())
+        {
+            rows.Add((reader.GetInt32(0), reader.IsDBNull(1), reader.IsDBNull(2)));
+        }
+
+        Assert.Equal([(1, true, true), (2, true, true)], rows);
+    }
+
+    [Fact]
+    public void Union_with_a_lateral_slice_and_a_parameter_collection_counts_its_rows()
+    {
+        using H2Connection connection = new(
+            $"Data Source=lateral_union_slice_{Guid.NewGuid():N};Storage=Memory");
+        connection.Open();
+        Execute(connection, "CREATE TABLE P(ID INT PRIMARY KEY, INTS INT ARRAY)");
+        Execute(connection, "INSERT INTO P VALUES (3, ARRAY[1, 1, 10, 10, 10, 1, 10]), "
+            + "(4, ARRAY[1, 1, 111, 11, 1, 111])");
+
+        using DbCommand command = connection.CreateCommand();
+        command.CommandText = """
+            SELECT "P"."ID", (
+                SELECT CAST(COUNT(*) AS integer)
+                FROM (
+                    SELECT "S"."value"
+                    FROM UNNEST(?) "S"("value")
+                    UNION
+                    SELECT "I2"."value"
+                    FROM (
+                        SELECT "I1"."value"
+                        FROM (
+                            SELECT DISTINCT "I0"."value"
+                            FROM (
+                                SELECT "I"."value"
+                                FROM LATERAL UNNEST("P"."INTS") "I"("value")
+                                ORDER BY "I"."value" NULLS FIRST
+                                OFFSET 1
+                            ) AS "I0"
+                        ) AS "I1"
+                        ORDER BY "I1"."value" DESC NULLS LAST
+                        LIMIT 20
+                    ) AS "I2"
+                ) AS "U")
+            FROM "P"
+            ORDER BY "P"."ID"
+            """;
+        DbParameter parameter = command.CreateParameter();
+        parameter.Value = new[] { 111 };
+        command.Parameters.Add(parameter);
+        List<(int, int)> rows = [];
+        using DbDataReader reader = command.ExecuteReader();
+        while (reader.Read())
+        {
+            rows.Add((reader.GetInt32(0), reader.GetInt32(1)));
+        }
+
+        Assert.Equal([(3, 3), (4, 3)], rows);
+    }
+
     private static H2Connection CreateSeeded()
     {
         H2Connection connection = new(

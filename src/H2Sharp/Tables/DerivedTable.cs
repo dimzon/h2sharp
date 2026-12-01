@@ -87,8 +87,12 @@ public sealed class DerivedTable : QueryExpressionTable
         int count = System.Math.Min(columnList.Length, expressions.Length);
         for (int i = 0; i < count; i++)
         {
-            if (columnList[i].GetTypeInfo().GetValueType() == H2Sharp.Values.Value.Unknown)
+            if (columnList[i].GetTypeInfo().GetValueType()
+                is H2Sharp.Values.Value.Unknown or H2Sharp.Values.Value.Null)
             {
+                // A LATERAL source may have declared the column with the NULL type of an
+                // unmapped UNNEST template; once the outer reference is bound the expression
+                // carries the real element type and the NULL placeholder must give way.
                 columnList[i].SetType(expressions[i].GetTypeInfo());
             }
         }

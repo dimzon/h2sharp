@@ -646,6 +646,8 @@ public sealed class H2DataReader : DbDataReader, IDbColumnSchemaGenerator
 
         return cell.GetValueType() switch
         {
+            Value.Char or Value.Varchar or Value.VarcharIgnorecase or Value.Clob
+                => ReadStringAsNumber(cell, target, fromString),
             Value.Tinyint or Value.Smallint or Value.Integer => fromInt32(cell.GetInt()),
             Value.Bigint => fromInt64(cell.GetLong()),
             Value.Real => fromSingle(cell.GetFloat()),
@@ -659,10 +661,30 @@ public sealed class H2DataReader : DbDataReader, IDbColumnSchemaGenerator
             Value.Numeric or Value.Decfloat when typeof(T) == typeof(float) => fromSingle(cell.GetFloat()),
             Value.Numeric or Value.Decfloat
                 => fromDecimal((fromNumericDecimal ?? H2ValueMapper.ToDecimal)(cell)),
-            Value.Char or Value.Varchar or Value.VarcharIgnorecase or Value.Clob
-                => fromString(cell.GetString()!),
             _ => throw CastNotSupported(cell, target),
         };
+    }
+
+    /// <summary>
+    /// Parses a character value through a numeric getter.
+    /// </summary>
+    /// <remarks>
+    /// ADO.NET answers a failed typed read with <see cref="InvalidCastException"/>; a
+    /// <see cref="FormatException"/> from the numeric parser escapes that contract and makes
+    /// callers such as EF Core report a generic materialization failure instead of naming the
+    /// expected and actual types.
+    /// </remarks>
+    private static T ReadStringAsNumber<T>(Value cell, string target, Func<string, T> convert)
+    {
+        try
+        {
+            return convert(cell.GetString()!);
+        }
+        catch (Exception e) when (e is FormatException or OverflowException)
+        {
+            throw new InvalidCastException(
+                "Cannot read " + Value.GetTypeName(cell.GetValueType()) + " as " + target, e);
+        }
     }
 
     private static H2SharpException NullValueException(string target)

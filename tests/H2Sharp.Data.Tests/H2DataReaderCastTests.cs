@@ -60,6 +60,24 @@ public sealed class H2DataReaderCastTests : IDisposable
     }
 
     [Fact]
+    public void NumericGettersRefuseTextThatIsNotANumberAsInvalidCast()
+    {
+        using (DbDataReader reader = Read("V, I, D"))
+        {
+            Assert.True(reader.Read());
+            InvalidCastException error = Assert.Throws<InvalidCastException>(() => reader.GetInt32(0));
+            _ = Assert.IsType<FormatException>(error.InnerException);
+        }
+
+        // A numeric character value still converts; the refusal is about the text, not its type.
+        using DbCommand command = connection.CreateCommand();
+        command.CommandText = "SELECT CAST(42 AS VARCHAR)";
+        using DbDataReader numericText = command.ExecuteReader();
+        Assert.True(numericText.Read());
+        Assert.Equal(42, numericText.GetInt32(0));
+    }
+
+    [Fact]
     public void CharReadsSingleCharacterAndRefusesLongerOnes()
     {
         using DbDataReader reader = Read("C, V");

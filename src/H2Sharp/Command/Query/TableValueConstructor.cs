@@ -68,6 +68,16 @@ public sealed class TableValueConstructor : Query
                 Engine.Constants.MaxColumns.ToString(CultureInfo.InvariantCulture));
         }
 
+        // Until the rows are prepared the constructor still needs a column shape: a LATERAL
+        // body may hand out its column names before its outer references are bound (D-057),
+        // and InitColumns reads this list to name the derived table's columns.
+        expressions = new List<Expression>(visibleColumnCount);
+        for (int i = 0; i < visibleColumnCount; i++)
+        {
+            expressions.Add(new ExpressionColumn(
+                "C" + (i + 1).ToString(CultureInfo.InvariantCulture), null, null, 0));
+        }
+
         foreach (List<Expression> row in rows)
         {
             foreach (Expression column in row)
@@ -191,6 +201,15 @@ public sealed class TableValueConstructor : Query
     {
         if (columnResolver is null)
         {
+            if (IsLateral && !OuterMappingComplete)
+            {
+                // The rows still name an enclosing column that only the enclosing query can
+                // bind (D-057). The placeholder columns answer until then; the table is built
+                // again when the query is prepared for execution.
+                expressionArray = [.. expressions];
+                return;
+            }
+
             CreateTable();
         }
 
@@ -257,6 +276,13 @@ public sealed class TableValueConstructor : Query
                 row[i].MapColumns(resolver, level, Expression.MapInitial);
             }
         }
+
+        if (IsLateral)
+        {
+            // The enclosing query has now bound the outer references the rows carry; the
+            // execution-time prepare can build the columns (D-057).
+            OuterMappingComplete = true;
+        }
     }
 
     /// <inheritdoc/>
@@ -306,7 +332,11 @@ public sealed class TableValueConstructor : Query
     public override int GetColumnCount() => visibleColumnCount;
 
     /// <inheritdoc/>
-    public override HashSet<Table> GetTables() => [GetTable()];
+    /// <remarks>
+    /// A LATERAL constructor keeps its rows unbuilt until the enclosing query binds their
+    /// outer references (D-057); until then it stands for no table yet.
+    /// </remarks>
+    public override HashSet<Table> GetTables() => table is null ? [] : [table];
 
     /// <inheritdoc/>
     public override long GetCost() => (long)cost;
