@@ -212,6 +212,16 @@ public sealed class SetClauseList
     /// <param name="filter">the filter of the table being updated</param>
     /// <param name="filter2">the filter of the source, or null when there is none</param>
     public void MapColumns(SessionLocal session, TableFilter filter, TableFilter? filter2 = null)
+        => MapColumns(session, filter, filter2 is null ? [] : [filter2]);
+
+    /// <summary>
+    /// Maps the assigned expressions against the target and every source filter.
+    /// </summary>
+    /// <param name="session">the session</param>
+    /// <param name="filter">the filter of the table being updated</param>
+    /// <param name="sourceFilters">the source filters, in join order</param>
+    public void MapColumns(
+        SessionLocal session, TableFilter filter, IReadOnlyList<TableFilter> sourceFilters)
     {
         onUpdate = false;
         Column[] columns = table.GetColumns();
@@ -220,7 +230,7 @@ public sealed class SetClauseList
             UpdateAction? action = actions[i];
             if (action is not null)
             {
-                action.MapAndOptimize(session, filter, filter2);
+                action.MapAndOptimize(session, filter, sourceFilters);
             }
             else if (columns[i].GetEffectiveOnUpdateExpression() is not null)
             {
@@ -336,7 +346,8 @@ public sealed class SetClauseList
 
         internal virtual bool IsEverything(ExpressionVisitor visitor) => true;
 
-        internal virtual void MapAndOptimize(SessionLocal session, ColumnResolver resolver1, ColumnResolver? resolver2)
+        internal virtual void MapAndOptimize(
+            SessionLocal session, ColumnResolver resolver1, IReadOnlyList<TableFilter> sourceFilters)
         {
         }
 
@@ -370,7 +381,7 @@ public sealed class SetClauseList
         }
 
         internal override void MapAndOptimize(
-            SessionLocal session, ColumnResolver resolver1, ColumnResolver? resolver2)
+            SessionLocal session, ColumnResolver resolver1, IReadOnlyList<TableFilter> sourceFilters)
         {
             if (arrayIndexes is null)
             {
@@ -381,9 +392,9 @@ public sealed class SetClauseList
             {
                 Expression e = arrayIndexes[i];
                 e.MapColumns(resolver1, 0, Expression.MapInitial);
-                if (resolver2 is not null)
+                foreach (TableFilter source in sourceFilters)
                 {
-                    e.MapColumns(resolver2, 0, Expression.MapInitial);
+                    e.MapColumns(source, 0, Expression.MapInitial);
                 }
 
                 arrayIndexes[i] = e.Optimize(session);
@@ -450,13 +461,13 @@ public sealed class SetClauseList
             => base.IsEverything(visitor) && expression.IsEverything(visitor);
 
         internal override void MapAndOptimize(
-            SessionLocal session, ColumnResolver resolver1, ColumnResolver? resolver2)
+            SessionLocal session, ColumnResolver resolver1, IReadOnlyList<TableFilter> sourceFilters)
         {
-            base.MapAndOptimize(session, resolver1, resolver2);
+            base.MapAndOptimize(session, resolver1, sourceFilters);
             expression.MapColumns(resolver1, 0, Expression.MapInitial);
-            if (resolver2 is not null)
+            foreach (TableFilter source in sourceFilters)
             {
-                expression.MapColumns(resolver2, 0, Expression.MapInitial);
+                expression.MapColumns(source, 0, Expression.MapInitial);
             }
 
             expression = expression.Optimize(session);
@@ -483,12 +494,12 @@ public sealed class SetClauseList
         internal bool IsEverything(ExpressionVisitor visitor) => expression.IsEverything(visitor);
 
         internal void MapAndOptimize(
-            SessionLocal session, ColumnResolver resolver1, ColumnResolver? resolver2)
+            SessionLocal session, ColumnResolver resolver1, IReadOnlyList<TableFilter> sourceFilters)
         {
             expression.MapColumns(resolver1, 0, Expression.MapInitial);
-            if (resolver2 is not null)
+            foreach (TableFilter source in sourceFilters)
             {
-                expression.MapColumns(resolver2, 0, Expression.MapInitial);
+                expression.MapColumns(source, 0, Expression.MapInitial);
             }
 
             expression = expression.Optimize(session);
@@ -549,12 +560,12 @@ public sealed class SetClauseList
             => base.IsEverything(visitor) && (!first || row.IsEverything(visitor));
 
         internal override void MapAndOptimize(
-            SessionLocal session, ColumnResolver resolver1, ColumnResolver? resolver2)
+            SessionLocal session, ColumnResolver resolver1, IReadOnlyList<TableFilter> sourceFilters)
         {
-            base.MapAndOptimize(session, resolver1, resolver2);
+            base.MapAndOptimize(session, resolver1, sourceFilters);
             if (first)
             {
-                row.MapAndOptimize(session, resolver1, resolver2);
+                row.MapAndOptimize(session, resolver1, sourceFilters);
             }
         }
     }

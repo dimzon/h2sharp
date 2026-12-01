@@ -7124,6 +7124,13 @@ T WHERE TS = TIMESTAMP WITH TIME ZONE '...'`, `... WHERE TS = CURRENT_TIMESTAMP`
 (`tests/H2Sharp.Data.Tests/H2MergeUsingTests.cs`) — тот же круг через провайдера; красный
 `H2AliasSemanticsTests.A_merge_may_alias_both_tables_with_AS` стал зелёным.
 
+Доработано: `USING` принимает цепочку join'ов (`USING S b INNER JOIN S2 c ON ...`).
+Эталон H2 2.5 на такой форме падает с внутренним `ArrayIndexOutOfBoundsException`:
+`MergeUsing.prepare` передаёт в `getBestPlanItem` массив из двух фильтров, а обход join-цепочки
+индексирует в нём третий. Порт собирает массив из всех фильтров источника, а `ON`, `SET` и
+`WHEN NOT MATCHED VALUES` маппит против каждого фильтра цепочки, а не только корня. Регрессия:
+`tests/H2Sharp.Data.Tests/MergeUsingJoinTests.cs` (SET/ON/INSERT читают колонку joined-фильтра).
+
 Проверено: `H2Sharp.Tests` **1159**, конформанс-набор **361/947** (было 357), `Data.Tests` 402
 (красных нет), `MvStore.Tests` 86, `Engine.Tests` 4/9.
 

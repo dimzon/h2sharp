@@ -229,8 +229,19 @@ public sealed class MergeUsing : DataChangeStatement
     /// <summary>
     /// Gets the source table filter.
     /// </summary>
-    /// <returns>the filter</returns>
+    /// <returns>the source table filter</returns>
     public TableFilter GetSourceTableFilter() => sourceTableFilter;
+
+    /// <summary>
+    /// Gets every filter of the source table reference, including the joined ones.
+    /// </summary>
+    /// <returns>the source filters, in join order</returns>
+    internal List<TableFilter> GetSourceFilters()
+    {
+        List<TableFilter> filters = [];
+        sourceTableFilter.Visit(filters.Add);
+        return filters;
+    }
 
     /// <summary>
     /// Sets the ON condition.
@@ -275,10 +286,13 @@ public sealed class MergeUsing : DataChangeStatement
     /// <inheritdoc/>
     protected override void DoPrepare()
     {
-        onCondition.AddFilterConditions(sourceTableFilter);
-        onCondition.AddFilterConditions(targetTableFilter);
+        foreach (TableFilter source in GetSourceFilters())
+        {
+            onCondition.AddFilterConditions(source);
+            onCondition.MapColumns(source, 0, Expression.MapInitial);
+        }
 
-        onCondition.MapColumns(sourceTableFilter, 0, Expression.MapInitial);
+        onCondition.AddFilterConditions(targetTableFilter);
         onCondition.MapColumns(targetTableFilter, 0, Expression.MapInitial);
 
         onCondition = onCondition.Optimize(GetSession());
@@ -286,8 +300,15 @@ public sealed class MergeUsing : DataChangeStatement
         // Create conditions only for the target table
         onCondition.CreateIndexConditions(GetSession(), targetTableFilter);
 
-        TableFilter[] filters = [sourceTableFilter, targetTableFilter];
         sourceTableFilter.AddJoin(targetTableFilter, true, onCondition);
+
+        // The source of MERGE USING is a table reference and may be a join chain. The plan
+        // walk indexes that chain by this array, so the array has to hold every filter of the
+        // chain, not only the first source and the target. The reference passes a two-element
+        // array here, which is why its own joined-source MERGE fails with an index error.
+        List<TableFilter> filterList = [];
+        sourceTableFilter.Visit(filterList.Add);
+        TableFilter[] filters = [.. filterList];
         PlanItem item = sourceTableFilter.GetBestPlanItem(
             GetSession(), filters, 0, new H2Sharp.Command.Query.AllColumnsForPlan(filters), isSelectCommand: false);
         sourceTableFilter.SetPlanItem(item);
@@ -424,7 +445,11 @@ public sealed class MergeUsing : DataChangeStatement
             if (AndCondition is not null)
             {
                 AndCondition.MapColumns(Owner.targetTableFilter, 0, Expression.MapInitial);
-                AndCondition.MapColumns(Owner.sourceTableFilter, 0, Expression.MapInitial);
+                foreach (TableFilter source in Owner.GetSourceFilters())
+                {
+                    AndCondition.MapColumns(source, 0, Expression.MapInitial);
+                }
+
                 AndCondition = AndCondition.Optimize(session);
                 if (AndCondition.IsConstant())
                 {
@@ -601,7 +626,7 @@ public sealed class MergeUsing : DataChangeStatement
         {
             bool result = base.Prepare(session);
             (setClauseList ?? throw DbException.GetInternalError("MERGE ... UPDATE without assignments"))
-                .MapColumns(session, Owner.targetTableFilter, Owner.sourceTableFilter);
+                .MapColumns(session, Owner.targetTableFilter, Owner.GetSourceFilters());
             return result;
         }
 
@@ -716,7 +741,11 @@ public sealed class MergeUsing : DataChangeStatement
             {
                 Expression e = values[i];
                 e.MapColumns(Owner.targetTableFilter, 0, Expression.MapInitial);
-                e.MapColumns(Owner.sourceTableFilter, 0, Expression.MapInitial);
+                foreach (TableFilter source in Owner.GetSourceFilters())
+                {
+                    e.MapColumns(source, 0, Expression.MapInitial);
+                }
+
                 e = e.Optimize(session);
                 if (e is Parameter parameter)
                 {
