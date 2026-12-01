@@ -2682,6 +2682,13 @@ public sealed partial class Parser
         }
 
         Tables.FunctionTable table = new(session.GetCurrentSchema(), session, function);
+        if (outer is not null)
+        {
+            // The arguments were bound just above; the table was built before they could be
+            // optimized, so finish that here and publish the element types its columns hold.
+            function.Optimize(session);
+            table.UpdateColumnTypes(session);
+        }
         Tables.TableFilter filter = new(session, table, alias: null, true, select, orderInFrom++, null)
         {
             IsLateral = true,
@@ -3258,6 +3265,18 @@ public sealed partial class Parser
 
         List<Expressions.Parameter> queryParameters = CloseParametersScope(outerUsedParameters);
         Expect(Token.CloseParen, ")");
+        if (lateralScope)
+        {
+            // A derived table nested in a LATERAL body reads the lateral scope the body reads
+            // (D-057). Bind its outer columns before anything prepares it: the column template
+            // list below calls prepare() to learn the column names, and a VALUES row holding an
+            // enclosing column cannot be optimized until that column is mapped.
+            foreach (Tables.ColumnResolver resolver in lateralResolvers!)
+            {
+                query.MapColumns(resolver, 1, outer: true);
+            }
+        }
+
         if (NeedsOuterMapping(query))
         {
             // A branch of a set operation may hold the LATERAL item; the set as a whole then
@@ -3288,14 +3307,9 @@ public sealed partial class Parser
 
         if (lateralScope)
         {
-            // A derived table nested in a LATERAL body reads the lateral scope the body reads
-            // (D-057): the enclosing resolvers are bound before the query is prepared, and the
-            // result stays row-dependent, so it is rebuilt for every outer row.
-            foreach (Tables.ColumnResolver resolver in lateralResolvers!)
-            {
-                query.MapColumns(resolver, 1, outer: true);
-            }
-
+            // The enclosing resolvers were bound above, before the column template list asked
+            // the query to prepare itself; the result stays row-dependent, so it is rebuilt for
+            // every outer row.
             query.Prepare();
             query.DisableCache();
             query.SetNeverLazy(true);

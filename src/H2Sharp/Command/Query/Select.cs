@@ -1040,6 +1040,25 @@ public sealed class Select : Query
     }
 
     /// <inheritdoc/>
+    public override void PrepareForExecution()
+    {
+        if (isPrepared)
+        {
+            return;
+        }
+
+        if (IsLateral)
+        {
+            // PrepareLateral maps the outer resolvers and plans in one step; Prepare() would
+            // plan the still unbound query first and the second plan could cycle the joins.
+            PrepareLateral();
+            return;
+        }
+
+        Prepare();
+    }
+
+    /// <inheritdoc/>
     public override void PrepareLateral()
     {
         if (lateralPrepared)

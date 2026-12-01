@@ -161,6 +161,161 @@ public sealed class LateralTableExpressionTests
         Assert.Equal([2, 1], counts);
     }
 
+    [Fact]
+    public void Aggregate_over_a_union_of_lateral_and_plain_unnest()
+    {
+        using H2Connection connection = new(
+            $"Data Source=lateral_union_{Guid.NewGuid():N};Storage=Memory");
+        connection.Open();
+        Execute(connection, "CREATE TABLE P(ID INT PRIMARY KEY, INTS INT ARRAY)");
+        Execute(connection, "INSERT INTO P VALUES (1, ARRAY[1, 2, 3])");
+
+        using DbCommand command = connection.CreateCommand();
+        command.CommandText = """
+            SELECT "P"."ID" FROM "P" WHERE (
+                SELECT CAST(COUNT(*) AS integer) FROM (
+                    SELECT "I"."value"
+                    FROM LATERAL UNNEST("P"."INTS") "I"("value")
+                    WHERE "I"."value" > 0
+                    UNION
+                    SELECT "J"."value"
+                    FROM UNNEST(ARRAY[4, 5]) "J"("value")
+                ) AS "U") = 5
+            """;
+        List<int> ids = [];
+        using DbDataReader reader = command.ExecuteReader();
+        while (reader.Read())
+        {
+            ids.Add(reader.GetInt32(0));
+        }
+
+        Assert.Equal([1], ids);
+    }
+
+    [Fact]
+    public void Union_of_an_empty_lateral_unnest_still_returns_the_other_branch()
+    {
+        using H2Connection connection = new(
+            $"Data Source=lateral_union_empty_{Guid.NewGuid():N};Storage=Memory");
+        connection.Open();
+        Execute(connection, "CREATE TABLE P(ID INT PRIMARY KEY, INTS INT ARRAY)");
+        Execute(connection, "INSERT INTO P VALUES (1, ARRAY[1, 2, 3]), (2, ARRAY[])");
+
+        using DbCommand command = connection.CreateCommand();
+        command.CommandText = """
+            SELECT "P"."ID" FROM "P" WHERE (
+                SELECT CAST(COUNT(*) AS integer) FROM (
+                    SELECT "I"."value"
+                    FROM LATERAL UNNEST("P"."INTS") "I"("value")
+                    UNION
+                    SELECT "J"."value"
+                    FROM UNNEST(ARRAY[4, 5]) "J"("value")
+                ) AS "U") = 2
+            """;
+        List<int> ids = [];
+        using DbDataReader reader = command.ExecuteReader();
+        while (reader.Read())
+        {
+            ids.Add(reader.GetInt32(0));
+        }
+
+        Assert.Equal([2], ids);
+    }
+
+    [Fact]
+    public void Union_of_a_lateral_unnest_and_an_array_parameter()
+    {
+        using H2Connection connection = new(
+            $"Data Source=lateral_union_param_{Guid.NewGuid():N};Storage=Memory");
+        connection.Open();
+        Execute(connection, "CREATE TABLE P(ID INT PRIMARY KEY, INTS INT ARRAY)");
+        Execute(connection, "INSERT INTO P VALUES (1, ARRAY[1, 2, 3]), (2, ARRAY[]), (3, ARRAY[11])");
+
+        using DbCommand command = connection.CreateCommand();
+        command.CommandText = """
+            SELECT "P"."ID", (
+                SELECT CAST(COUNT(*) AS integer) FROM (
+                    SELECT "I"."value"
+                    FROM LATERAL UNNEST("P"."INTS") "I"("value")
+                    UNION
+                    SELECT "J"."value"
+                    FROM UNNEST(?1) "J"("value")
+                ) AS "U")
+            FROM "P"
+            ORDER BY "P"."ID"
+            """;
+        DbParameter parameter = command.CreateParameter();
+        parameter.Value = new[] { 11, 111 };
+        command.Parameters.Add(parameter);
+        List<(int, int)> rows = [];
+        using DbDataReader reader = command.ExecuteReader();
+        while (reader.Read())
+        {
+            rows.Add((reader.GetInt32(0), reader.GetInt32(1)));
+        }
+
+        Assert.Equal([(1, 5), (2, 2), (3, 2)], rows);
+    }
+
+    [Fact]
+    public void Lateral_union_branch_reads_an_outer_column_through_a_values_derived_table()
+    {
+        using H2Connection connection = new(
+            $"Data Source=lateral_union_values_{Guid.NewGuid():N};Storage=Memory");
+        connection.Open();
+        Execute(connection, "CREATE TABLE P(ID INT PRIMARY KEY, S VARCHAR(10))");
+        Execute(connection, "INSERT INTO P VALUES (1, 'a')");
+
+        using DbCommand command = connection.CreateCommand();
+        command.CommandText = """
+            SELECT "P"."ID", "U"."Value"
+            FROM "P"
+            LEFT JOIN LATERAL (
+                SELECT "V"."Value"
+                FROM (VALUES ("P"."S")) AS "V"("Value")
+                UNION
+                SELECT "P0"."S" AS "Value"
+                FROM "P" "P0"
+            ) AS "U" ON TRUE
+            ORDER BY "P"."ID"
+            """;
+        List<(int, string)> rows = [];
+        using DbDataReader reader = command.ExecuteReader();
+        while (reader.Read())
+        {
+            rows.Add((reader.GetInt32(0), reader.GetString(1)));
+        }
+
+        Assert.Equal([(1, "a")], rows);
+    }
+
+    [Fact]
+    public void Join_of_values_and_lateral_unnest_counts_duplicate_matches()
+    {
+        using H2Connection connection = new(
+            $"Data Source=lateral_join_values_{Guid.NewGuid():N};Storage=Memory");
+        connection.Open();
+        Execute(connection, "CREATE TABLE P(ID INT PRIMARY KEY, INTS INT ARRAY)");
+        Execute(connection, "INSERT INTO P VALUES (2, ARRAY[1, 11, 111]), (4, ARRAY[1, 1, 111, 11, 1, 111])");
+
+        using DbCommand command = connection.CreateCommand();
+        command.CommandText = """
+            SELECT "V"."Value", "I"."value"
+            FROM (VALUES (11), (111)) AS "V"("Value")
+            INNER JOIN LATERAL UNNEST(ARRAY[1, 1, 111, 11, 1, 111]) AS "I"("value")
+                ON "V"."Value" = "I"."value"
+            ORDER BY "V"."Value", "I"."value"
+            """;
+        List<(int, int)> rows = [];
+        using DbDataReader reader = command.ExecuteReader();
+        while (reader.Read())
+        {
+            rows.Add((reader.GetInt32(0), reader.GetInt32(1)));
+        }
+
+        Assert.Equal([(11, 11), (111, 111), (111, 111)], rows);
+    }
+
     private static H2Connection CreateSeeded()
     {
         H2Connection connection = new(

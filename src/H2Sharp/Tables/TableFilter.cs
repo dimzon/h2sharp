@@ -1426,6 +1426,14 @@ public class TableFilter : ColumnResolver
         if (IsLateral && table is FunctionTable functionTable)
         {
             functionTable.GetFunction().MapColumns(resolver, level);
+            if (outer)
+            {
+                // The call that binds an enclosing resolver has just made the arguments
+                // complete; only there can they be optimized and their element types read.
+                // A self-mapping call from the select's own init sees them still unbound.
+                functionTable.GetFunction().Optimize(session);
+                functionTable.UpdateColumnTypes(session);
+            }
         }
 
         if (table is DerivedTable { IsLateral: true } derived && derived.GetQuery().NeedsOuterMapping

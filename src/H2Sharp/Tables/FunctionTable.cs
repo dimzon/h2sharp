@@ -2,8 +2,10 @@
  * Ported from org.h2.table.FunctionTable. */
 using System.Text;
 using H2Sharp.Engine;
+using H2Sharp.Expressions;
 using H2Sharp.Expressions.Functions.Table;
 using H2Sharp.Indexes;
+using H2Sharp.Values;
 using H2Sharp.Result;
 using H2Sharp.Schemas;
 using H2Sharp.Message;
@@ -14,6 +16,8 @@ namespace H2Sharp.Tables;
 public class FunctionTable : VirtualConstructedTable
 {
     private readonly TableFunction function;
+
+    private bool lateralOptimized;
     // Existing Table hierarchy has no schema / columns state; these retain VirtualTable's
     // inherited fields locally, as in the other VirtualConstructedTable ports.
     private readonly Schema schema;
@@ -23,7 +27,13 @@ public class FunctionTable : VirtualConstructedTable
     {
         this.schema = schema;
         this.function = function;
-        function.Optimize(session);
+        // A LATERAL argument may name an enclosing column that is not bound yet when the table
+        // is built (D-057); TableFilter.MapColumns optimizes it once the enclosing query has
+        // mapped the argument.
+        if (!function.IsLateral)
+        {
+            function.Optimize(session);
+        }
         ResultInterface result = function.GetValueTemplate(session);
         int count = result.GetVisibleColumnCount();
         columns = new Column[count];
@@ -39,6 +49,25 @@ public class FunctionTable : VirtualConstructedTable
     /// </summary>
     public TableFunction GetFunction() => function;
 
+    /// <summary>
+    /// Refreshes the column types after a LATERAL argument was mapped (D-057).
+    /// </summary>
+    /// <param name="session">the session</param>
+    internal void UpdateColumnTypes(SessionLocal session)
+    {
+        if (function is not ArrayTableFunction arrayFunction)
+        {
+            return;
+        }
+
+        TypeInfo[] types = arrayFunction.UpdateColumnTypes(session);
+        int count = System.Math.Min(columns.Length, types.Length);
+        for (int i = 0; i < count; i++)
+        {
+            columns[i].SetType(types[i]);
+        }
+    }
+
     /// <inheritdoc/>
     public override bool CanGetRowCount(SessionLocal session) => false;
     /// <inheritdoc/>
@@ -46,7 +75,19 @@ public class FunctionTable : VirtualConstructedTable
     /// <inheritdoc/>
     public override long GetRowCountApproximation(SessionLocal session) => long.MaxValue;
     /// <inheritdoc/>
-    public override ResultInterface GetResult(SessionLocal session) => function.GetValue(session);
+    public override ResultInterface GetResult(SessionLocal session)
+    {
+        if (function.IsLateral && !lateralOptimized)
+        {
+            // The arguments are bound and optimized once the enclosing query is planned;
+            // by execution time that has happened, unlike when the table was built (D-057).
+            function.Optimize(session);
+            UpdateColumnTypes(session);
+            lateralOptimized = true;
+        }
+
+        return function.GetValue(session);
+    }
     /// <inheritdoc/>
     public override string GetSql(int sqlFlags) => GetSql(new StringBuilder(), sqlFlags).ToString();
     /// <inheritdoc/>

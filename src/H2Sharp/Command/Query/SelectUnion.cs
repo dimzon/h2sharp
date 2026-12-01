@@ -159,6 +159,22 @@ public sealed class SelectUnion : Query
     }
     public override void PreparePlan(SessionLocal session, TableFilter? targetTableFilter)
     { left.PreparePlan(session, targetTableFilter); right.PreparePlan(session, targetTableFilter); isPrepared = true; }
+
+    /// <inheritdoc/>
+    public override void PrepareForExecution()
+    {
+        if (isPrepared)
+        {
+            return;
+        }
+
+        // Recomputing the output expressions here, after the branches bound their outer
+        // columns, is what gives a UNION over a LATERAL element list its element type.
+        PrepareExpressions();
+        left.PrepareForExecution();
+        right.PrepareForExecution();
+        isPrepared = true;
+    }
     public override long GetCost() => left.GetCost() + right.GetCost();
     public override HashSet<Table> GetTables() { HashSet<Table> set = left.GetTables(); set.UnionWith(right.GetTables()); return set; }
     public override long GetRowCount(SessionLocal session, List<TableFilter> filters, long limit)

@@ -271,6 +271,12 @@ public sealed class RegularQueryExpressionIndex : QueryExpressionIndex, SpatialI
 
         if (GetTable() is DerivedTable { IsLateral: true })
         {
+            // A lateral table keeps the parsed query instead of re-parsing its text into a
+            // fresh one (D-057), so its plan has to be built here. This runs at execution
+            // time, after the caller bound the parameters: preparing earlier, while the
+            // planner prices the derived table, would freeze the unknown type of a parameter
+            // branch and collapse the UNION output to NULL.
+            query.PrepareForExecution();
             query.DisableCache();
         }
 

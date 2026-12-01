@@ -872,6 +872,18 @@ public abstract class Query : Prepared
     }
 
     /// <summary>
+    /// Prepares this query at execution time (D-057).
+    /// </summary>
+    /// <remarks>
+    /// A lateral table keeps the parsed query instead of the fresh one the reference
+    /// re-parses from its text, so its plan has to be built when it runs. A plain query
+    /// prepares as usual; a LATERAL select goes through <see cref="PrepareLateral"/> and a
+    /// set operation prepares each branch for itself, because those are the shapes that
+    /// know how to finish an outer mapping.
+    /// </remarks>
+    public virtual void PrepareForExecution() => Prepare();
+
+    /// <summary>
     /// The order by list, or null when the query has none. The parser fills it; preparing
     /// the expressions turns it into <see cref="sort"/> and drops it.
     /// </summary>

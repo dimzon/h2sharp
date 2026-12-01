@@ -130,7 +130,9 @@ internal sealed class VirtualConstructedTableCursor : Cursor
 
             if (last is not null && index.CompareRows(current, last) > 0)
             {
-                break;
+                // These rows are not sorted, so a row above "last" says nothing about the
+                // ones after it; skip it and keep scanning, as VirtualTableCursor does.
+                continue;
             }
 
             row = current;

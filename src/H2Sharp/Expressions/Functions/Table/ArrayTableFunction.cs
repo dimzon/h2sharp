@@ -58,6 +58,72 @@ public sealed class ArrayTableFunction : TableFunction
     }
     /// <summary>Sets output columns.</summary>
     public void SetColumns(List<Column> columns) => this.columns = [.. columns];
+
+    /// <summary>
+    /// Recomputes the UNNEST output column types after a LATERAL argument was mapped (D-057).
+    /// </summary>
+    /// <remarks>
+    /// The parser can only ask an argument for a statically known type, and a LATERAL argument
+    /// naming an enclosing column is not mapped yet when the function is built: its column type
+    /// stays NULL. Once the enclosing query binds the argument, the element type is known, and a
+    /// UNION over the function needs it to pick its own output type instead of falling back to
+    /// UNKNOWN and collapsing every row to NULL.
+    /// </remarks>
+    /// <param name="session">the session</param>
+    /// <returns>the column types, in order</returns>
+    internal TypeInfo[] UpdateColumnTypes(SessionLocal session)
+    {
+        TypeInfo[] types = new TypeInfo[columns.Length];
+        for (int i = 0; i < columns.Length; i++)
+        {
+            types[i] = columns[i].GetTypeInfo();
+        }
+
+        if (function != Unnest)
+        {
+            return types;
+        }
+
+        for (int i = 0; i < args.Length && i < columns.Length; i++)
+        {
+            // A LATERAL argument that the enclosing query has now mapped is not statically
+            // known to the parser's test (the base ExpressionColumn answers null there), but
+            // its bound expression gives the type the element list will have. An argument
+            // still waiting for that binding answers UNKNOWN (or NULL) and is left alone.
+            TypeInfo? expressionType = args[i].GetTypeIfStaticallyKnown(session);
+            if (expressionType is null)
+            {
+                TypeInfo? boundType = args[i].GetTypeInfo();
+                if (boundType is not null
+                    && boundType.GetValueType() is not (Value.Unknown or Value.Null))
+                {
+                    expressionType = boundType;
+                }
+            }
+            if (expressionType is null)
+            {
+                continue;
+            }
+
+            TypeInfo columnType = TypeInfo.TypeNull;
+            if (expressionType.GetValueType() == Value.Json)
+            {
+                columnType = TypeInfo.TypeJson;
+            }
+            else if (expressionType.GetValueType() == Value.Array)
+            {
+                columnType = (TypeInfo)expressionType.GetExtTypeInfo()!;
+            }
+
+            if (columnType.GetValueType() != Value.Null)
+            {
+                columns[i].SetType(columnType);
+                types[i] = columnType;
+            }
+        }
+
+        return types;
+    }
     private ResultInterface GetTable(SessionLocal session, bool onlyColumnList)
     {
         int totalColumns = columns.Length;

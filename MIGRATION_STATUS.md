@@ -16868,6 +16868,37 @@ Derived table или ветка set-operation, содержащая такой �
 38 skipped (было 930 / 1043 / 38); исчезли 14 `getResolver` и большинство
 `Column ... not found` в JSON/primitive collections.
 
+### LATERAL в UNION, VALUES и типы виртуальных таблиц (D-057, 2026-12-01)
+
+Закрыт набор дефектов D-057, которые видел провайдер EF Core через
+primitive collections:
+
+* `RegularQueryExpressionIndex.Find` готовит сохранённый lateral-запрос
+  (`PrepareForExecution`) в момент выполнения, после связывания параметров.
+  Для `SELECT` это `PrepareLateral`, для `SelectUnion` — пересчёт выходных
+  выражений и подготовка каждой ветки. Раньше ветка UNION исполнялась без
+  `topTableFilter` и отвергала свои колонки; подготовка в момент планирования,
+  наоборот, фиксировала UNKNOWN-тип параметрической ветки и схлопывала UNION
+  в одну NULL-строку.
+* `ArrayTableFunction.UpdateColumnTypes` пересчитывает тип элемента UNNEST
+  после того, как внешняя колонка LATERAL-аргумента связана; сложные аргументы
+  (`CASE ... ARRAY_SLICE(...)`) берут тип из связанного выражения. `FunctionTable`
+  обновляет типы только на вызове маппинга с внешним resolver и один раз
+  оптимизирует аргументы при выполнении.
+* Вложенная derived table внутри LATERAL-тела маппится на внешние resolver
+  **до** `CreateQueryColumnTemplateList`, иначе список колонок готовил VALUES
+  с ещё не связанной внешней колонкой (`Column "p.Ints" not found`).
+* `VirtualConstructedTableCursor` при значении выше `last` теперь `continue`,
+  а не `break`: строки виртуальной таблицы не отсортированы, и ранний выход
+  терял совпадения (JOIN inline VALUES с UNNEST дубликатов).
+
+Регрессии: `LateralTableExpressionTests`
+(`Aggregate_over_a_union_of_lateral_and_plain_unnest`,
+`Union_of_an_empty_lateral_unnest_still_returns_the_other_branch`,
+`Union_of_a_lateral_unnest_and_an_array_parameter`,
+`Lateral_union_branch_reads_an_outer_column_through_a_values_derived_table`,
+`Join_of_values_and_lateral_unnest_counts_duplicate_matches`).
+
 ### Порядок строк и split-запросы (2026-11-29)
 
 `Utils.SortTopN` сохранён в эталонном виде (partial quicksort + stable window):
