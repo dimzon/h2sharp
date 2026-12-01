@@ -3229,10 +3229,6 @@ public sealed partial class Parser
     private Tables.TableFilter ReadDerivedTable(SessionLocal session, Query.Select? select)
     {
         bool lateralScope = lateralResolvers is { Count: > 0 };
-        // A derived table of a nested SELECT may read the enclosing query, exactly as its
-        // nested SELECT does: its own LATERAL items report that through NeedsOuterMapping, so
-        // the parse has to stay unprepared until the enclosing query maps them (D-057).
-        bool deferPrepare = lateralScope || selectDepth > 1;
         BitSet outerUsedParameters = OpenParametersScope();
         Query.Query query;
         if (lateralScope)
@@ -3244,7 +3240,12 @@ public sealed partial class Parser
         derivedBodyDepth = selectDepth + 1;
         try
         {
-            query = ParseQueryExpression(prepare: !deferPrepare);
+            // The query is not prepared before ToTable below. A derived table's LIMIT and
+            // OFFSET parameters belong to the scope around the select, and they only reach
+            // the query when ToTable assigns the list. Preparing earlier would plan the
+            // derived table with a parameter offset of 0, while its index reads with the
+            // real one.
+            query = ParseQueryExpression(prepare: false);
         }
         finally
         {
@@ -3306,14 +3307,17 @@ public sealed partial class Parser
             query.DisableCache();
             query.SetNeverLazy(true);
         }
-        else if (deferPrepare)
-        {
-            query.Prepare();
-        }
 
         Tables.Table table = query.ToTable(
             tableAlias, columnTemplates, queryParameters, forCreateView: false, topQuery: select,
             lateral: lateralScope || query.NeedsOuterMapping);
+        if (!lateralScope && !query.NeedsOuterMapping)
+        {
+            // ToTable has assigned the parameters of the derived query, including the
+            // ORDER BY / OFFSET / FETCH ones from the enclosing scope, so the plan now sees
+            // the same parameter offset the index uses when it fills them.
+            query.Prepare();
+        }
         Tables.TableFilter filter = new(
             session, table, tableAlias, rightsChecked: true, select, orderInFrom++, null);
         if (derivedColumnNames is not null)

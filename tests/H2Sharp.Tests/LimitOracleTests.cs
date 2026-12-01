@@ -61,6 +61,18 @@ public sealed class LimitOracleTests
     }
 
     /// <summary>
+    /// A limit that names a parameter inside a derived table, whose index also has a pushed
+    /// join condition, the same on both sides.
+    /// </summary>
+    [JavaOracleFact]
+    public void TheParameterInADerivedTableIsTheSameAsTheReference()
+    {
+        List<string> port = RunPortWithDerivedParameter();
+        List<string> java = RunJavaWithDerivedParameter();
+        AssertSame(java, port);
+    }
+
+    /// <summary>
     /// Compares the answers of the two sides.
     /// </summary>
     /// <param name="java">the answers of the reference</param>
@@ -100,6 +112,28 @@ public sealed class LimitOracleTests
         lines.AddRange(Run(session, "CREATE TABLE T(ID INT)"));
         lines.AddRange(Run(session, "INSERT INTO T VALUES (1), (2), (3), (4), (5)"));
         lines.AddRange(Run(session, "SELECT ID FROM T ORDER BY ID LIMIT ?", 2));
+        return lines;
+    }
+
+    /// <summary>
+    /// Runs a derived table with a parameterized limit and a pushed join condition here and
+    /// writes what it answered.
+    /// </summary>
+    /// <returns>the lines</returns>
+    private static List<string> RunPortWithDerivedParameter()
+    {
+        SessionLocal session = NewSession();
+        List<string> lines = [];
+        lines.AddRange(Run(session, "CREATE TABLE A(ID INT, B_ID INT)"));
+        lines.AddRange(Run(session, "CREATE TABLE B(ID INT, NAME VARCHAR)"));
+        lines.AddRange(Run(session, "INSERT INTO A VALUES (1, 2), (2, 3), (3, 2)"));
+        lines.AddRange(Run(session, "INSERT INTO B VALUES (2, 'two'), (3, 'three')"));
+        lines.AddRange(Run(session, """
+            SELECT B.NAME
+            FROM (SELECT ID, B_ID FROM A ORDER BY ID LIMIT ?) S
+            LEFT JOIN B ON S.B_ID = B.ID
+            ORDER BY S.ID
+            """, 2));
         return lines;
     }
 
@@ -220,6 +254,32 @@ public sealed class LimitOracleTests
             stat.execute("CREATE TABLE T(ID INT)");
             stat.execute("INSERT INTO T VALUES (1), (2), (3), (4), (5)");
             java.sql.PreparedStatement ps = conn.prepareStatement("SELECT ID FROM T ORDER BY ID LIMIT ?");
+            ps.setInt(1, 2);
+            java.sql.ResultSet rs = ps.executeQuery();
+            while (rs.next()) {
+              System.out.println("=" + rs.getString(1));
+            }
+            conn.close();
+            """,
+            extraJavaArgs: ["-Duser.language=en"]);
+
+    /// <summary>
+    /// Runs a derived table with a parameterized limit and a pushed join condition on the
+    /// reference and writes what it answered.
+    /// </summary>
+    /// <returns>the lines</returns>
+    private static List<string> RunJavaWithDerivedParameter()
+        => OracleRunner.Run(
+            [],
+            """
+            java.sql.Connection conn = java.sql.DriverManager.getConnection("jdbc:h2:mem:limit_oracle");
+            java.sql.Statement stat = conn.createStatement();
+            stat.execute("CREATE TABLE A(ID INT, B_ID INT)");
+            stat.execute("CREATE TABLE B(ID INT, NAME VARCHAR)");
+            stat.execute("INSERT INTO A VALUES (1, 2), (2, 3), (3, 2)");
+            stat.execute("INSERT INTO B VALUES (2, 'two'), (3, 'three')");
+            java.sql.PreparedStatement ps = conn.prepareStatement(
+                "SELECT B.NAME FROM (SELECT ID, B_ID FROM A ORDER BY ID LIMIT ?) S LEFT JOIN B ON S.B_ID = B.ID ORDER BY S.ID");
             ps.setInt(1, 2);
             java.sql.ResultSet rs = ps.executeQuery();
             while (rs.next()) {

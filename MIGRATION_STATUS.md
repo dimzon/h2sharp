@@ -1,5 +1,32 @@
 # MIGRATION STATUS — рабочая памятка
 
+### Параметры производной таблицы назначаются до подготовки (2026-12-01)
+
+`Parser.ReadDerivedTable` готовил производный запрос до `ToTable`, то есть до того, как
+его список параметров получал параметры `ORDER BY` / `OFFSET` / `FETCH` из окружающей
+области. С параметризованным `LIMIT` это давало два разных смещения: pushed-индекс
+создавался с первым свободным индексом 0, а `RegularQueryExpressionIndex.Find` на
+исполнении вычислял 1 по уже назначенному списку и пропускал параметр условия
+соединения. Колонки правой стороны производной таблицы оставались NULL, и внешний
+`LEFT JOIN` возвращал NULL вместо имён.
+
+Эталон (`Parser.readDerivedTableWithCorrelation` → `Query.toTable`) не готовит запрос до
+`toTable`: `toTable` сначала назначает параметры, потом `init()`. Порт теперь тоже
+разбирает производную таблицу с `prepare: false`, а `Prepare()` вызывает после `ToTable`.
+LATERAL-ветка сохраняет подготовку после `MapColumns` (D-057).
+
+* Оракул: `LimitOracleTests.TheParameterInADerivedTableIsTheSameAsTheReference` —
+  `SELECT B.NAME FROM (SELECT ... LIMIT ?) S LEFT JOIN B ...`.
+* ADO-репро точной формы EF-запроса:
+  `ParameterizedLimitDerivedJoinTests` (`H2Sharp.Data.Tests`).
+* Проверено: H2Sharp.Tests — 6851 passed / 2 failed / 13 skipped до добавления оракула;
+  оба сбоя (`ScriptCommandOracleTests`, `ValueConversionFamiliesOracleTests`) —
+  локаль/время, воспроизводятся на HEAD без этой правки. Новый оракул проходит.
+  H2Sharp.Data.Tests 876/876.
+* EF-провайдер: `ComplexNavigationsSharedTypeQueryH2Test` 610/610 (+3 skipped) и снят
+  с `BlockedByPort`; non-blocked functional gate 19977 passed / 0 failed / 198 skipped
+  на `net9.0` и `net10.0`.
+
 ### Публичный конструктор H2SharpException (2026-11-24)
 
 ADO.NET-фасад и тестовые fakes провайдера должны уметь создавать ошибку движка:
