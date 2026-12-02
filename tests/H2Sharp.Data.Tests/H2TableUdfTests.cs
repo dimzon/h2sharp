@@ -134,6 +134,33 @@ public sealed class H2TableUdfTests
         Assert.Equal(90105, ErrorCode(connection, "SELECT * FROM BAD(CAST(NULL AS INT))"));
     }
 
+    [Fact]
+    public void ATableFunctionRunsSqlInTheCallingSessionAndTransaction()
+    {
+        using H2Connection connection = NewConnection();
+        ((IH2Extensions)connection).RegisterTableUdf<int>("COUNT_ROWS", _ =>
+        {
+            H2Connection context = H2Database.CurrentSessionConnection
+                ?? throw new InvalidOperationException("no current session");
+            using DbCommand inner = context.CreateCommand();
+            inner.CommandText = "SELECT COUNT(*) FROM T";
+            int count = Convert.ToInt32(inner.ExecuteScalar(), System.Globalization.CultureInfo.InvariantCulture);
+            return new H2TableUdfResult(
+                [new H2TableUdfColumn("N", typeof(int))],
+                new[] { new object?[] { count } });
+        });
+        connection.Open();
+        Execute(connection, "CREATE TABLE T(ID INT)");
+        Execute(connection, "INSERT INTO T VALUES (1), (2), (3)");
+
+        using H2Transaction transaction = (H2Transaction)connection.BeginTransaction();
+        using DbCommand command = connection.CreateCommand();
+        command.CommandText = "SELECT N FROM COUNT_ROWS(1)";
+        command.Transaction = transaction;
+        Assert.Equal(3, Convert.ToInt32(command.ExecuteScalar(), System.Globalization.CultureInfo.InvariantCulture));
+        transaction.Rollback();
+    }
+
     private static int ErrorCode(H2Connection connection, string sql)
     {
         using DbCommand command = connection.CreateCommand();

@@ -16918,6 +16918,24 @@ ADO-слой: числовой геттер на нечисловом текст
 `Union_with_a_lateral_slice_and_a_parameter_collection_counts_its_rows`,
 `NumericGettersRefuseTextThatIsNotANumberAsInvalidCast`.
 
+ADO-слой, row-value параметры (2026-12-02): `H2ValueMapper` переводит
+`System.Runtime.CompilerServices.ITuple` (Tuple/ValueTuple) в `ValueRow`, а
+`H2ArrayTypeMapping` отдаёт EF-параметр `Tuple[]`/`ValueTuple[]` без
+row-конвертера. H2 2.5 принимает `(A, B) = ANY (?)`, где параметр — ARRAY of
+ROW; это проверено эталонным jar. Регрессии:
+`AnArrayOfTuplesComparesAsAnyOfRows` и
+`Contains_with_local_tuple_array_closure` (теперь проверяет результат и SQL,
+а не ждёт исключения).
+
+Табличные UDF и текущая сессия: существующий
+`H2Database.CurrentSessionConnection` (AsyncLocal, borrowed view сессии)
+применён в Northwind-фикстуре для двух «процедур» вместо открытия нового
+соединения по строке подключения. Колбэк табличной функции читает таблицы в
+той же сессии и транзакции; регрессия
+`ATableFunctionRunsSqlInTheCallingSessionAndTransaction`. H2-фикстура
+регистрирует `"Ten Most Expensive Products"` и `"CustOrderHist"` через
+`RegisterTableUdf`; `SqlExecutorH2Test` разблокирован.
+
 ### Порядок строк и split-запросы (2026-11-29)
 
 `Utils.SortTopN` сохранён в эталонном виде (partial quicksort + stable window):

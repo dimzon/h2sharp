@@ -128,10 +128,25 @@ internal static class H2ValueMapper
             // The ADO.NET spelling of the reference's setCharacterStream: a character
             // stream parameter is a CLOB, converted to the column type on assignment.
             System.IO.TextReader reader => ReadText(reader, handler),
+            // An array of tuples is an SQL ARRAY of ROW: EF's row-value Contains sends the
+            // closure that way, and H2 compares a row value with ANY of such an array.
+            System.Runtime.CompilerServices.ITuple tuple => ToRowValue(tuple, dbType, provider),
             IEnumerable enumerable => ToArrayValue(enumerable, dbType, provider),
             _ => throw new InvalidOperationException(
                 "H2ValueMapper.ToValue: no engine value for " + value.GetType().Name),
         };
+    }
+
+    private static ValueRow ToRowValue(
+        System.Runtime.CompilerServices.ITuple tuple, DbType? dbType, Engine.CastDataProvider? provider)
+    {
+        Value[] values = new Value[tuple.Length];
+        for (int i = 0; i < values.Length; i++)
+        {
+            values[i] = ToValue(tuple[i], dbType, provider);
+        }
+
+        return ValueRow.Get(values);
     }
 
     // JDBC ValueToObjectConverter.arrayToValue converts each element then lets ValueArray

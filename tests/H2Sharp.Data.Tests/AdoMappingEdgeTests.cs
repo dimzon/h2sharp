@@ -7,6 +7,7 @@
  * the ambient transaction refusals, an unknown schema collection and an sbyte parameter.
  */
 using System;
+using System.Collections.Generic;
 using System.Data;
 using System.Data.Common;
 using System.Globalization;
@@ -43,6 +44,29 @@ public sealed class AdoMappingEdgeTests
         Assert.Equal(1.5f, reader.GetFieldValue<float>(0));
         Assert.Equal("2026-01-02 03:04:05", reader.GetFieldValue<string>(2));
         Assert.Equal(7, reader.GetFieldValue<int>(3));
+    }
+
+    [Fact]
+    public void AnArrayOfTuplesComparesAsAnyOfRows()
+    {
+        using H2Connection connection = Open("ado_tuple_array");
+        Execute(connection, "CREATE TABLE T(A INT, B INT)");
+        Execute(connection, "INSERT INTO T VALUES (1, 2), (3, 4), (5, 6)");
+
+        using DbCommand command = connection.CreateCommand();
+        command.CommandText = "SELECT A, B FROM T WHERE (A, B) = ANY (?) ORDER BY A";
+        DbParameter tupleArray = command.CreateParameter();
+        tupleArray.Value = new[] { Tuple.Create(1, 2), Tuple.Create(3, 4) };
+        command.Parameters.Add(tupleArray);
+
+        List<(int, int)> rows = [];
+        using DbDataReader reader = command.ExecuteReader();
+        while (reader.Read())
+        {
+            rows.Add((reader.GetInt32(0), reader.GetInt32(1)));
+        }
+
+        Assert.Equal([(1, 2), (3, 4)], rows);
     }
 
     [Fact]
