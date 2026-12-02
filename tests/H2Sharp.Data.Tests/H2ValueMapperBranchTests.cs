@@ -122,10 +122,13 @@ public sealed class H2ValueMapperBranchTests
     }
 
     [Fact]
-    public void ToValueRejectsMultidimensionalArraysAndUnknownTypes()
+    public void ToValueConvertsMultidimensionalArraysAndRejectsUnknownTypes()
     {
-        int[,] square = new int[2, 2];
-        Assert.Throws<NotSupportedException>(() => H2ValueMapper.ToValue(square, null));
+        int[,] square = { { 1, 2 }, { 3, 4 } };
+        Value value = H2ValueMapper.ToValue(square, null);
+        Assert.Equal(
+            new[] { new[] { 1, 2 }, new[] { 3, 4 } },
+            H2ValueMapper.ToArrayObject((ValueArray)value, typeof(int[][])));
         Assert.Throws<InvalidOperationException>(() => H2ValueMapper.ToValue(new Random(), null));
     }
 

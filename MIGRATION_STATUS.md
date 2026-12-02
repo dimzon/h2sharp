@@ -16936,6 +16936,15 @@ ROW; это проверено эталонным jar. Регрессии:
 регистрирует `"Ten Most Expensive Products"` и `"CustOrderHist"` через
 `RegisterTableUdf`; `SqlExecutorH2Test` разблокирован.
 
+Многомерные CLR-массивы: `H2ValueMapper` разворачивает `int[,]` в
+вложенные SQL ARRAY (по одному уровню на измерение), а
+`H2TypeMappingSource` объявляет для ранга > 1 тип `integer ARRAY ARRAY`
+(слово `ARRAY` повторяется по числу измерений). Это позволяет сохранить
+`int[,]`; запрос `Contains` по массиву таких массивов по-прежнему
+отвергается, как и ожидает EF-тест.
+Регрессии: `ToValueConvertsMultidimensionalArraysAndRejectsUnknownTypes`,
+`Multidimensional_array_is_not_supported`.
+
 ### Порядок строк и split-запросы (2026-11-29)
 
 `Utils.SortTopN` сохранён в эталонном виде (partial quicksort + stable window):

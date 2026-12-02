@@ -137,6 +137,33 @@ internal static class H2ValueMapper
         };
     }
 
+    private static object?[] ToJagged(Array source)
+    {
+        object?[] rows = new object?[source.GetLength(0)];
+        int[] indices = new int[source.Rank];
+        for (int i = 0; i < rows.Length; i++)
+        {
+            indices[0] = i;
+            rows[i] = ReadDimension(source, indices, 1);
+        }
+
+        return rows;
+    }
+
+    private static object?[] ReadDimension(Array source, int[] indices, int dimension)
+    {
+        object?[] values = new object?[source.GetLength(dimension)];
+        for (int i = 0; i < values.Length; i++)
+        {
+            indices[dimension] = i;
+            values[i] = dimension == source.Rank - 1
+                ? source.GetValue(indices)
+                : ReadDimension(source, indices, dimension + 1);
+        }
+
+        return values;
+    }
+
     private static ValueRow ToRowValue(
         System.Runtime.CompilerServices.ITuple tuple, DbType? dbType, Engine.CastDataProvider? provider)
     {
@@ -172,7 +199,9 @@ internal static class H2ValueMapper
     {
         if (source is Array array && array.Rank != 1)
         {
-            throw new NotSupportedException("Use jagged arrays for nested SQL ARRAY values");
+            // A CLR multidimensional array is one SQL ARRAY per dimension. Read it into the
+            // jagged shape and let the recursive conversion infer the nested element types.
+            source = ToJagged(array);
         }
 
         List<Value> values = [];
