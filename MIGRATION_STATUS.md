@@ -1,5 +1,30 @@
 # MIGRATION STATUS — рабочая памятка
 
+### Профилирование EF-тестов и span-сравнение CHAR (2026-12-02)
+
+EF-набор профилировался **по трассе**, не по предположениям: процесс `testhost`
+трассировался через `dotnet-trace collect -p <pid> --profile dotnet-sampled-thread-time
+--duration 00:00:00:30`, отчёт — `dotnet trace report <file> topN --inclusive`.
+
+На 30-секундном срезе полного functional-прогона (`net9.0`) суммарная выдержка потоков
+составила 631.7 s, из неё на движок пришлось около 30 s inclusive. Главные движковые
+exclusive-кадры: `MVPrimaryIndex.GetCursor` 774 ms, `RowDataType.CompareSearchRows` 443 ms,
+`DataUtils.CopyWithGap` 385 ms, `ValueChar.TrimPadding` 356 ms, `TableFilter.Next` 350 ms,
+`H2ParameterCollection.NameEquals` 305 ms, `StringUtils.CompareJava` 297 ms,
+`IndexCursor.Prepare` 285 ms. Остальное время EF-тестов — ожидание xunit/фикстур, поэтому
+дальнейшее ускорение набора упирается в инициализацию тестовых БД, а не в CPU движка.
+
+Снят измеренный горячий путь сравнения CHAR: `ValueChar.CompareTypeSafe` больше не делает
+подстроки для обрезки пробелов. `StringUtils.CompareJava`/`CompareJavaIgnoreCase` и
+`CompareMode.CompareString` получили span-перегрузки; `CompareModeDefault` для
+`CHARSET_*` сравнивает spans через коллатор, не превращая их в строки.
+
+Микрозамер (20 млн сравнений, один и тот же запуск): было 663.3 ms и 800 000 000 B
+аллокаций, стало 410.9 ms и **0 B**; повторные span-прогоны 285–362 ms.
+`ValueAllocationTests.CharComparisonsDropPaddingWithoutAllocating` фиксирует ноль
+аллокаций; `CompareModeCacheTests` сверяет span- и string-результаты для OFF и
+`CHARSET_UTF-8`.
+
 ### LATERAL в коррелированном подзапросе и тип LATERAL VALUES (2026-12-02)
 
 Две формы, которые EF-провайдер выпускает для `DefaultIfEmpty` и inline-коллекций,

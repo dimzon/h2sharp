@@ -319,25 +319,17 @@ public sealed class ValueAllocationTests
     }
 
     [Fact]
-    public void CharComparisonsOnlyPayForThePaddingTheyDrop()
+    public void CharComparisonsDropPaddingWithoutAllocating()
     {
-        // A CHAR without padding costs nothing to compare: the trimming finds nothing to cut and
-        // hands back the same string. A CHAR with padding costs one substring per side, which is
-        // what the reference does too, because its conversion to CHAR does the same substring
-        // before the two values are put side by side. Comparing a CHAR against a VARCHAR pays for
-        // both sides, since both have to become CHAR first.
-        //
-        // The last bound is 128 rather than the 96 this test used to allow, and the difference is
-        // real rather than noise: a VARCHAR is now converted to a CHAR by the general conversion
-        // family, which builds a new ValueChar, where the earlier narrow conversion returned the
-        // value it was handed. The reference builds the new value too, so the old bound was
-        // measuring a shortcut that the reference does not take.
+        // A CHAR is compared after dropping trailing spaces. The trim is a span now, so neither
+        // the no-padding case nor the padded case allocates; the reference's conversion to CHAR
+        // also trims, but the port does not materialize the trimmed string.
         CompareMode off = CompareMode.GetInstance(null, 0);
         Value plain = ValueChar.Get("abc");
         Value padded = ValueChar.Get("abc   ");
 
         Assert.Equal(0, MeasurePerCall(() => plain.CompareTo(plain, null, off)));
-        Assert.InRange(MeasurePerCall(() => plain.CompareTo(padded, null, off)), 24, 48);
+        Assert.Equal(0, MeasurePerCall(() => plain.CompareTo(padded, null, off)));
         Assert.InRange(
             MeasurePerCall(() => padded.CompareTo(ValueVarchar.Get("abc"), null, off)), 96, 144);
 

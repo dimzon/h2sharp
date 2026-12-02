@@ -1777,11 +1777,23 @@ public static class StringUtils
     /// prefix of the other
     /// </returns>
     public static int CompareJava(string a, string b)
+        => CompareJava(a.AsSpan(), b.AsSpan());
+
+    /// <summary>
+    /// Java's <c>String.compareTo</c> over spans, without materializing trimmed strings.
+    /// </summary>
+    /// <param name="a">the first string</param>
+    /// <param name="b">the second string</param>
+    /// <returns>
+    /// the difference of the first differing code units, or of the lengths if one string is a
+    /// prefix of the other
+    /// </returns>
+    public static int CompareJava(ReadOnlySpan<char> a, ReadOnlySpan<char> b)
     {
         // The shared prefix is vectorized; only the decision at its end is scalar, because the
         // magnitude is observed: the difference of the first differing units, or of the lengths
         // when one string is a prefix of the other.
-        int shared = a.AsSpan().CommonPrefixLength(b.AsSpan());
+        int shared = a.CommonPrefixLength(b);
         return shared < Math.Min(a.Length, b.Length) ? a[shared] - b[shared] : a.Length - b.Length;
     }
 
@@ -1815,6 +1827,18 @@ public static class StringUtils
     /// a prefix of the other
     /// </returns>
     public static int CompareJavaIgnoreCase(string a, string b)
+        => CompareJavaIgnoreCase(a.AsSpan(), b.AsSpan());
+
+    /// <summary>
+    /// Java's <c>String.compareToIgnoreCase</c> over spans.
+    /// </summary>
+    /// <param name="a">the first string</param>
+    /// <param name="b">the second string</param>
+    /// <returns>
+    /// the difference of the first differing pair, folded, or of the lengths if one string is
+    /// a prefix of the other
+    /// </returns>
+    public static int CompareJavaIgnoreCase(ReadOnlySpan<char> a, ReadOnlySpan<char> b)
     {
         int shared = Math.Min(a.Length, b.Length);
         for (int i = 0; i < shared; i++)

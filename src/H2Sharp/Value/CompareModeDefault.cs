@@ -93,6 +93,26 @@ public class CompareModeDefault : CompareMode
     }
 
     /// <inheritdoc/>
+    public override int CompareString(ReadOnlySpan<char> a, ReadOnlySpan<char> b, bool ignoreCase)
+    {
+        if (ignoreCase && GetStrength() > CharsetCollator.Secondary)
+        {
+            CompareModeDefault? i = caseInsensitive;
+            if (i is null)
+            {
+                i = new CompareModeDefault(GetName(), CharsetCollator.Secondary);
+                caseInsensitive = i;
+            }
+
+            return i.CompareString(a, b, false);
+        }
+
+        // Collation keys are keyed by string in the reference; the span path compares the
+        // encoded characters directly instead of materializing two strings for the cache.
+        return collator.Compare(a, b);
+    }
+
+    /// <inheritdoc/>
     public override bool EqualsChars(string a, int ai, string b, int bi, bool ignoreCase)
     {
         // One character each, compared as spans: two one-character substrings and a locked

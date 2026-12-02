@@ -6,6 +6,7 @@
  * Copyright 2026 H2Sharp contributors.
  * Licensed under the MPL 2.0 or the EPL 1.0 (see LICENSE-H2.txt).
  */
+using System;
 using System.Text;
 using H2Sharp.Api;
 using H2Sharp.Data;
@@ -36,7 +37,8 @@ public sealed class ValueChar : ValueStringBase
     /// correct when the other side is a longer string, since a CHAR compares against that as CHAR.
     /// </remarks>
     public override int CompareTypeSafe(Value v, CompareMode mode, CastDataProvider? provider)
-        => mode.CompareString(TrimPadding(value), TrimPadding(v.GetString() ?? string.Empty), false);
+        => mode.CompareString(
+            TrimPadding(value.AsSpan()), TrimPadding((v.GetString() ?? string.Empty).AsSpan()), false);
 
     /// <inheritdoc/>
     /// <remarks>
@@ -73,7 +75,7 @@ public sealed class ValueChar : ValueStringBase
     /// </summary>
     /// <param name="s">the text</param>
     /// <returns>the text without its trailing spaces</returns>
-    private static string TrimPadding(string s)
+    private static ReadOnlySpan<char> TrimPadding(ReadOnlySpan<char> s)
     {
         int end = s.Length;
         while (end > 0 && s[end - 1] == ' ')
@@ -81,6 +83,6 @@ public sealed class ValueChar : ValueStringBase
             end--;
         }
 
-        return end == s.Length ? s : s[..end];
+        return s[..end];
     }
 }

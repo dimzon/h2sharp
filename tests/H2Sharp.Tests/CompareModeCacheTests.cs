@@ -9,6 +9,7 @@
  * evict the slot between the two calls and fail the identity check for scheduling reasons
  * rather than code ones.
  */
+using System;
 using H2Sharp.Values;
 using Xunit;
 
@@ -27,5 +28,22 @@ public sealed class CompareModeCacheTests
     public void DifferentArgumentsReturnDifferentModes()
     {
         Assert.NotSame(CompareMode.GetInstance(null, 0), CompareMode.GetInstance("CHARSET_UTF-8", 0));
+    }
+
+    [Theory]
+    [InlineData(null, 0, "abc", "abc", false)]
+    [InlineData(null, 0, "abc", "abd", false)]
+    [InlineData(null, 0, "ABC", "abc", true)]
+    [InlineData("CHARSET_UTF-8", 0, "abc", "abd", false)]
+    [InlineData("CHARSET_UTF-8", 0, "ABC", "abc", true)]
+    [InlineData("CHARSET_UTF-8", 3, "ABC", "abc", false)]
+    [InlineData("CHARSET_UTF-8", 3, "ABC", "abc", true)]
+    public void SpanComparisonMatchesStringComparison(
+        string? collation, int strength, string a, string b, bool ignoreCase)
+    {
+        CompareMode mode = CompareMode.GetInstance(collation, strength);
+        Assert.Equal(
+            mode.CompareString(a, b, ignoreCase),
+            mode.CompareString(a.AsSpan(), b.AsSpan(), ignoreCase));
     }
 }

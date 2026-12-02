@@ -226,6 +226,19 @@ public class CompareMode
     }
 
     /// <summary>
+    /// Compare two strings held as spans, without materializing them.
+    /// </summary>
+    /// <param name="a">the first string</param>
+    /// <param name="b">the second string</param>
+    /// <param name="ignoreCase">true if a case-insensitive comparison should be made</param>
+    /// <returns>
+    /// -1 if the first string is 'smaller', 1 if the second string is smaller, and 0 if they
+    /// are equal
+    /// </returns>
+    public virtual int CompareString(ReadOnlySpan<char> a, ReadOnlySpan<char> b, bool ignoreCase)
+        => ignoreCase ? StringUtils.CompareJavaIgnoreCase(a, b) : StringUtils.CompareJava(a, b);
+
+    /// <summary>
     /// A named collation that exists but cannot compare: the platform's collation weights
     /// disagree with the reference's (D-002), so using it fails with the measured reason
     /// instead of producing a plausible wrong answer.
@@ -239,6 +252,10 @@ public class CompareMode
 
         /// <inheritdoc/>
         public override int CompareString(string a, string b, bool ignoreCase)
+            => throw NotSupported();
+
+        /// <inheritdoc/>
+        public override int CompareString(ReadOnlySpan<char> a, ReadOnlySpan<char> b, bool ignoreCase)
             => throw NotSupported();
 
         /// <inheritdoc/>
