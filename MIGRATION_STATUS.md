@@ -1,5 +1,33 @@
 # MIGRATION STATUS — рабочая памятка
 
+### LATERAL в коррелированном подзапросе и тип LATERAL VALUES (2026-12-02)
+
+Две формы, которые EF-провайдер выпускает для `DefaultIfEmpty` и inline-коллекций,
+упирались в движок:
+
+* `LEFT JOIN LATERAL` внутри скалярного коррелированного подзапроса не видел внешнюю
+  колонку, если его непосредственный левый вход — производная таблица `(SELECT 1) e`:
+  `Column "c.CustomerID" not found`. `Parser.ReadLateralTable` теперь откладывает
+  внешний маппинг для LATERAL во вложенном SELECT (кроме случая, когда уже есть
+  внешняя LATERAL-область), а `TableFilter.MapColumns` доводит резолверы внешнего
+  запроса через цепочку производных таблиц.
+* `LATERAL (VALUES ..., ((SELECT ...)))` держал placeholder-колонки до привязки
+  внешней строки, поэтому `SUM(v.Value)` падал с `SUM or AVG on wrong data type`.
+  `DerivedTable.UpdateColumnTypes` теперь вызывает `PrepareExpressions` у
+  `TableValueConstructor` после `OuterMappingComplete`, и тип колонки становится
+  известен до планирования агрегата.
+
+* Тесты: `LateralDerivedCorrelationTests.Correlated_scalar_subquery_reads_an_outer_column_through_a_lateral_join`
+  и `LateralDerivedCorrelationTests.Lateral_values_row_subquery_keeps_the_column_type_for_sum`.
+* EF-провайдер: `NorthwindMiscellaneousQueryH2Test.DefaultIfEmpty_Sum_over_collection_navigation`
+  и `Subquery_with_navigation_inside_inline_collection` (по 2 async-кейса) зелёные;
+  весь класс — 986 passed / 0 skipped.
+* `H2Sharp.Tests.ValueMapperClrSurfaceTests` приведён к уже принятому
+  multi-rank ARRAY: запись `int[,]` разрешена, чтение обратно в rank 2 по-прежнему
+  `InvalidCastException`.
+* Гейты: `H2Sharp.Data.Tests` 893/0, `H2Sharp.Tests` 6852/0/13,
+  `H2Sharp.Engine.Tests` 9/0; EF functional 21473/0/166 на `net9.0` и `net10.0`.
+
 ### LATERAL-производная таблица и колонка внешнего запроса (2026-12-01)
 
 `QueryExpressionTable.InitColumns` отвергал колонку с неизвестным типом. LATERAL-запрос

@@ -82,6 +82,14 @@ public sealed class DerivedTable : QueryExpressionTable
     /// </summary>
     internal void UpdateColumnTypes()
     {
+        if (viewQuery is TableValueConstructor { OuterMappingComplete: true } valuesQuery)
+        {
+            // A LATERAL VALUES constructor keeps placeholder columns while its rows are
+            // unbound (D-057). Now that the enclosing query has mapped them, build the real
+            // table before reading the column types.
+            valuesQuery.PrepareExpressions();
+        }
+
         Column[] columnList = GetColumns();
         Expression[] expressions = viewQuery!.GetExpressions();
         int count = System.Math.Min(columnList.Length, expressions.Length);

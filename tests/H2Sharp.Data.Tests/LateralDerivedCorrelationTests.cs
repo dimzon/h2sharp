@@ -183,6 +183,67 @@ public sealed class LateralDerivedCorrelationTests
     }
 
     [Fact]
+    public void Correlated_scalar_subquery_reads_an_outer_column_through_a_lateral_join()
+    {
+        using H2Connection connection = CreateConnection();
+        Execute(connection, "CREATE TABLE P(ID INT PRIMARY KEY)");
+        Execute(connection, "CREATE TABLE C(ID INT PRIMARY KEY, P_ID INT)");
+        Execute(connection, "INSERT INTO P VALUES (1), (2)");
+        Execute(connection, "INSERT INTO C VALUES (10, 1), (20, 1), (30, 2)");
+
+        using DbCommand command = connection.CreateCommand();
+        command.CommandText = """
+            SELECT "p"."ID", (
+                SELECT CAST(COALESCE(SUM(COALESCE("c"."ID", 0)), 0) AS integer)
+                FROM (
+                    SELECT 1
+                ) AS "e"
+                LEFT JOIN LATERAL (
+                    SELECT "c"."ID"
+                    FROM "C" "c"
+                    WHERE "p"."ID" = "c"."P_ID"
+                ) AS "c" ON TRUE)
+            FROM "P" "p"
+            ORDER BY "p"."ID"
+            """;
+
+        List<(int, int)> rows = [];
+        using DbDataReader reader = command.ExecuteReader();
+        while (reader.Read())
+        {
+            rows.Add((reader.GetInt32(0), reader.GetInt32(1)));
+        }
+
+        Assert.Equal([(1, 30), (2, 30)], rows);
+    }
+
+    [Fact]
+    public void Lateral_values_row_subquery_keeps_the_column_type_for_sum()
+    {
+        using H2Connection connection = CreateConnection();
+        Execute(connection, "CREATE TABLE P(ID INT PRIMARY KEY)");
+        Execute(connection, "CREATE TABLE C(ID INT PRIMARY KEY, P_ID INT)");
+        Execute(connection, "INSERT INTO P VALUES (1), (2)");
+        Execute(connection, "INSERT INTO C VALUES (10, 1), (20, 1), (30, 2)");
+
+        using DbCommand command = connection.CreateCommand();
+        command.CommandText = """
+            SELECT p.ID
+            FROM P p
+            WHERE (
+                SELECT CAST(COALESCE(SUM(v."Value"), 0) AS integer)
+                FROM LATERAL (VALUES (100), ((
+                    SELECT CAST(COUNT(*) AS integer)
+                    FROM C c
+                    WHERE p.ID = c.P_ID))) v("Value")
+            ) > 101
+            ORDER BY p.ID
+            """;
+
+        Assert.Equal([1], ReadIds(command));
+    }
+
+    [Fact]
     public void Select_without_from_evaluates_its_expressions_once()
     {
         using H2Connection connection = CreateConnection();

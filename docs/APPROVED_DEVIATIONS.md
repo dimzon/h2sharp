@@ -1009,8 +1009,10 @@ in `H2Sharp.Data.Tests` (CROSS, LEFT, correlated UNNEST,
 scalar/derived correlation, nested joins, multiple enclosing aliases, SELECT without
 FROM and LATERAL plain tables, a grandparent column read from a derived table
 nested in a LATERAL body, a table UDF on the right of LEFT JOIN LATERAL, a
-table UDF as the only FROM item of a correlated subquery, and a correlated
-UNNEST in a derived table and in a set-operation branch). Ties in ORDER BY
+table UDF as the only FROM item of a correlated subquery, a correlated
+UNNEST in a derived table and in a set-operation branch, a correlated scalar
+subquery reading the outer column through a LATERAL join, and LISTAGG over a
+correlated LATERAL UNNEST). Ties in ORDER BY
 remain implementation-dependent, as in the reference.
 
 ### D-058. Partition-key predicate pushdown before ROW_NUMBER (2026-11-30)

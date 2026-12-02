@@ -2620,10 +2620,11 @@ public sealed partial class Parser
     private Tables.TableFilter ReadLateralRight(SessionLocal session, Query.Select? select, Tables.TableFilter outer)
     {
         List<Tables.ColumnResolver>? savedResolvers = lateralResolvers;
+        bool hadLateralScope = savedResolvers is { Count: > 0 };
         lateralResolvers = MergeResolvers(savedResolvers, CollectResolvers(outer));
         try
         {
-            return ReadLateralRightCore(session, select, outer);
+            return ReadLateralRightCore(session, select, outer, hadLateralScope);
         }
         finally
         {
@@ -2631,12 +2632,13 @@ public sealed partial class Parser
         }
     }
 
-    private Tables.TableFilter ReadLateralRightCore(SessionLocal session, Query.Select? select, Tables.TableFilter outer)
+    private Tables.TableFilter ReadLateralRightCore(
+        SessionLocal session, Query.Select? select, Tables.TableFilter outer, bool hadLateralScope)
     {
         ExpectWord("LATERAL");
         if (CurrentType == Token.OpenParen)
         {
-            return ReadLateralTable(session, select, outer);
+            return ReadLateralTable(session, select, outer, hadLateralScope);
         }
 
         if (IsWord("UNNEST", consume: false)
@@ -2769,9 +2771,10 @@ public sealed partial class Parser
     /// <param name="session">the session</param>
     /// <param name="select">the select the table belongs to</param>
     /// <param name="outer">the filter the query reads from</param>
+    /// <param name="hadLateralScope">whether an enclosing LATERAL body already binds resolvers</param>
     /// <returns>the filter of the lateral table</returns>
     private Tables.TableFilter ReadLateralTable(
-        SessionLocal session, Query.Select? select, Tables.TableFilter? outer)
+        SessionLocal session, Query.Select? select, Tables.TableFilter? outer, bool hadLateralScope)
     {
         Expect(Token.OpenParen, "(");
 
@@ -2791,23 +2794,38 @@ public sealed partial class Parser
         Expect(Token.CloseParen, ")");
 
         query.IsLateral = true;
-        query.NeedsOuterMapping = outer is null;
-        if (outer is null && IsDerivedTableBody && select is not null)
+        // A LATERAL body in a nested SELECT may read the enclosing query on the other side
+        // of its immediate left filter too. Its outer columns are then bound when that
+        // enclosing query maps its filters, so the body waits for that mapping instead of
+        // being prepared against the immediate filter alone (D-057).
+        bool deferOuterMapping = outer is null || selectDepth > 1 && !hadLateralScope;
+        query.NeedsOuterMapping = deferOuterMapping;
+        if (deferOuterMapping && IsDerivedTableBody && select is not null)
         {
             // A LATERAL body in a derived table reads its enclosing query through the
             // derived table, so the enclosing query has to map this one as well (D-057).
             select.NeedsOuterMapping = true;
         }
-        if (outer is null && select is not null)
+        if (deferOuterMapping)
         {
-            query.LateralResolvers = select.LateralResolvers is { Count: > 0 }
-                ? select.LateralResolvers
-                : lateralResolvers is { Count: > 0 }
-                    ? lateralResolvers
-                    : [.. select.AllResolvers()];
+            List<Tables.ColumnResolver>? inherited = select?.LateralResolvers is { Count: > 0 } selectResolvers
+                ? selectResolvers
+                : lateralResolvers is { Count: > 0 } lateralScopeResolvers
+                    ? lateralScopeResolvers
+                    : select is not null
+                        ? [.. select.AllResolvers()]
+                        : null;
+            if (outer is not null)
+            {
+                inherited = inherited is null
+                    ? CollectResolvers(outer)
+                    : MergeResolvers(inherited, CollectResolvers(outer));
+            }
+
+            query.LateralResolvers = inherited;
         }
 
-        if (outer is not null)
+        if (!deferOuterMapping && outer is not null)
         {
             foreach (Tables.ColumnResolver resolver in lateralResolvers ?? CollectResolvers(outer))
             {
@@ -5987,7 +6005,7 @@ public sealed partial class Parser
                     // its outer columns are bound later by the enclosing query (D-057).
                     Read();
                     top = CurrentType == Token.OpenParen
-                        ? ReadLateralTable(current, select, outer: null)
+                        ? ReadLateralTable(current, select, outer: null, hadLateralScope: false)
                         : ReadLateralFunctionTable(current, select, outer: null);
                     top = ReadTableReferenceJoins(current, select, top);
                 }

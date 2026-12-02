@@ -102,6 +102,33 @@ public sealed class LateralTableExpressionTests
     }
 
     [Fact]
+    public void Listagg_over_a_correlated_lateral_unnest_joins_an_array_in_order()
+    {
+        using H2Connection connection = new(
+            $"Data Source=lateral_unnest_listagg_{Guid.NewGuid():N};Storage=Memory");
+        connection.Open();
+        Execute(connection, "CREATE TABLE T(ID INT PRIMARY KEY, A INT ARRAY)");
+        Execute(connection, "INSERT INTO T VALUES (1, ARRAY[10, 20]), (2, ARRAY[30]), (3, ARRAY[])");
+
+        using DbCommand command = connection.CreateCommand();
+        command.CommandText = """
+            SELECT t.ID, (
+                SELECT COALESCE(LISTAGG(CAST(u.V AS VARCHAR), ', ') WITHIN GROUP (ORDER BY u.N), '')
+                FROM LATERAL UNNEST(t.A) WITH ORDINALITY u(V, N))
+            FROM T t ORDER BY t.ID
+            """;
+
+        List<(int, string)> rows = [];
+        using DbDataReader reader = command.ExecuteReader();
+        while (reader.Read())
+        {
+            rows.Add((reader.GetInt32(0), reader.GetString(1)));
+        }
+
+        Assert.Equal([(1, "10, 20"), (2, "30"), (3, "")], rows);
+    }
+
+    [Fact]
     public void In_predicate_reads_a_correlated_lateral_unnest_per_outer_row()
     {
         using H2Connection connection = new(

@@ -136,11 +136,13 @@ public sealed class ValueMapperClrSurfaceTests
         Assert.Null(nullableBack[1]);
         Assert.Equal(5, nullableBack[0]);
 
-        // A multi-rank CLR array is refused: jagged only.
-        Assert.Throws<NotSupportedException>(
-            () => H2ValueMapper.ToValue(new int[2, 2], null));
+        // A multi-rank CLR array is written as one SQL ARRAY per dimension; reading it back
+        // as a multi-rank CLR array is still refused (the ADO layer projects one rank).
+        Value matrix = H2ValueMapper.ToValue(new int[2, 2], null);
+        Assert.Equal(Value.Array, matrix.GetValueType());
+        Assert.Equal(Value.Array, ((ValueArray)matrix).GetList()[0].GetValueType());
         Assert.Throws<InvalidCastException>(
-            () => H2ValueMapper.ToArrayObject((ValueArray)array, typeof(int[,])));
+            () => H2ValueMapper.ToArrayObject((ValueArray)matrix, typeof(int[,])));
     }
 
     [Fact]
