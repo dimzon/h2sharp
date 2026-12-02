@@ -38,7 +38,17 @@ internal static class ClrValueConverter
         if (type == typeof(Guid)) return TypeInfo.TypeUuid;
         if (type == typeof(DateTime)) return TypeInfo.TypeTimestamp;
         if (type == typeof(DateTimeOffset)) return TypeInfo.TypeTimestampTz;
+        if (type == typeof(DateOnly)) return TypeInfo.TypeDate;
+        if (type == typeof(TimeOnly)) return TypeInfo.TypeTime;
+        if (type == typeof(TimeSpan)) return TypeInfo.TypeIntervalDayToSecond;
         if (type == typeof(JsonElement)) return TypeInfo.TypeJson;
+        // A one-dimensional CLR array is an SQL ARRAY of its element type. A byte[] stays
+        // VARBINARY above, because that is what it means everywhere else in the reader.
+        if (type.IsArray && type.GetArrayRank() == 1)
+        {
+            return new TypeInfo(Value.Array, -1L, -1, GetTypeInfo(type.GetElementType()!));
+        }
+
         throw new TODOException(
             "IH2Extensions.RegisterUdf: the CLR type " + type.Name + " has no SQL value mapping yet");
     }
@@ -104,6 +114,31 @@ internal static class ClrValueConverter
         if (underlying == typeof(DateTimeOffset))
         {
             return H2ValueMapper.ToObject(value.ConvertToType(TypeInfo.TypeTimestampTz));
+        }
+
+        if (underlying == typeof(DateOnly))
+        {
+            return DateOnly.FromDateTime(
+                (DateTime)H2ValueMapper.ToObject(value.ConvertToType(TypeInfo.TypeDate))!);
+        }
+
+        if (underlying == typeof(TimeOnly))
+        {
+            // The connection may project TIME as TimeSpan (the default) or DateTime.
+            object time = H2ValueMapper.ToObject(value.ConvertToType(TypeInfo.TypeTime))!;
+            return time is TimeSpan span
+                ? TimeOnly.FromTimeSpan(span)
+                : TimeOnly.FromDateTime((DateTime)time);
+        }
+
+        if (underlying == typeof(TimeSpan))
+        {
+            return H2ValueMapper.ToObject(value.ConvertToType(TypeInfo.TypeIntervalDayToSecond));
+        }
+
+        if (underlying.IsArray && underlying.GetArrayRank() == 1 && value is ValueArray array)
+        {
+            return H2ValueMapper.ToArrayObject(array, underlying);
         }
 
         throw new TODOException(

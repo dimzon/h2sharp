@@ -24,6 +24,11 @@ public sealed class TypedUdfValueMappingTests
         extensions.RegisterUdf<byte[], long>("LEN_BYTES", value => value.Length, deterministic: true);
         extensions.RegisterUdf<DateTime, int>("YEAR_DT", value => value.Year, deterministic: true);
         extensions.RegisterUdf<DateTimeOffset, int>("YEAR_DTO", value => value.Year, deterministic: true);
+        extensions.RegisterUdf<DateOnly, int>("YEAR_DATEONLY", value => value.Year, deterministic: true);
+        extensions.RegisterUdf<TimeOnly, int>("HOUR_TIMEONLY", value => value.Hour, deterministic: true);
+        extensions.RegisterUdf<TimeSpan, int>("DAYS_INTERVAL", value => value.Days, deterministic: true);
+        extensions.RegisterUdf<string[], int>("ARRAY_LENGTH", values => values.Length, deterministic: true);
+        extensions.RegisterUdf<string[], string[]>("ARRAY_ID", values => values, deterministic: true);
         connection.Open();
         try
         {
@@ -36,6 +41,16 @@ public sealed class TypedUdfValueMappingTests
             Assert.Equal(2020L, Convert.ToInt64(command.ExecuteScalar()));
             command.CommandText = "SELECT YEAR_DTO(TIMESTAMP WITH TIME ZONE '2021-05-06 00:00:00+00')";
             Assert.Equal(2021L, Convert.ToInt64(command.ExecuteScalar()));
+            command.CommandText = "SELECT YEAR_DATEONLY(DATE '2022-07-08')";
+            Assert.Equal(2022L, Convert.ToInt64(command.ExecuteScalar()));
+            command.CommandText = "SELECT HOUR_TIMEONLY(TIME '10:20:30')";
+            Assert.Equal(10L, Convert.ToInt64(command.ExecuteScalar()));
+            command.CommandText = "SELECT DAYS_INTERVAL(INTERVAL '2' DAY)";
+            Assert.Equal(2L, Convert.ToInt64(command.ExecuteScalar()));
+            command.CommandText = "SELECT ARRAY_LENGTH(ARRAY['a', 'b'])";
+            Assert.Equal(2L, Convert.ToInt64(command.ExecuteScalar()));
+            command.CommandText = "SELECT ARRAY_ID(ARRAY['a', 'b']) = ARRAY['a', 'b']";
+            Assert.Equal(true, command.ExecuteScalar());
         }
         finally
         {
