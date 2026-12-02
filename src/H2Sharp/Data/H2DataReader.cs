@@ -22,6 +22,7 @@ using System.Data;
 using System.Data.Common;
 using System.Globalization;
 using System.IO;
+using System.Numerics;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
@@ -602,6 +603,15 @@ public sealed class H2DataReader : DbDataReader, IDbColumnSchemaGenerator
 
                 return (T)list;
             }
+        }
+
+        if (typeof(T) == typeof(BigInteger))
+        {
+            // ADO.NET has no getBigDecimal, so the arbitrary-precision numeric read of JDBC's
+            // ResultSet.getBigDecimal is GetFieldValue<BigInteger>() here. Value.getBigInteger
+            // is the reference conversion; GetValue() may answer a string for a NUMERIC wider
+            // than System.Decimal, which is what the base DbDataReader would try to cast.
+            return (T)(object)NotNull(ordinal, "BigInteger").GetBigInteger();
         }
 
         if (typeof(T) == typeof(Stream))

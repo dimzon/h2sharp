@@ -8,6 +8,7 @@
  */
 using System;
 using System.Data.Common;
+using System.Numerics;
 using H2Sharp.Data;
 using Xunit;
 
@@ -167,6 +168,24 @@ public sealed class H2DataReaderCastTests : IDisposable
         Assert.Equal(3, reader.GetFieldValue<int>(1));
         Assert.Throws<InvalidCastException>(() => reader.GetFieldValue<string>(1));
         Assert.Throws<InvalidCastException>(() => reader.GetFieldValue<Guid>(2));
+    }
+
+    [Fact]
+    public void GetFieldValueReadsNumericAsBigIntegerBeyondDecimalRange()
+    {
+        using DbCommand command = connection.CreateCommand();
+        command.CommandText =
+            "SELECT CAST('123456789012345678901234567890123456789' AS NUMERIC), 3";
+        using DbDataReader reader = command.ExecuteReader();
+        Assert.True(reader.Read());
+
+        // GetValue answers a string for a NUMERIC wider than System.Decimal; the typed read
+        // must go through Value.getBigInteger instead of casting that string.
+        Assert.IsType<string>(reader.GetValue(0));
+        Assert.Equal(
+            BigInteger.Parse("123456789012345678901234567890123456789"),
+            reader.GetFieldValue<BigInteger>(0));
+        Assert.Equal(new BigInteger(3), reader.GetFieldValue<BigInteger>(1));
     }
 
     [Fact]
