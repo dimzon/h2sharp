@@ -37,6 +37,7 @@ written here open in the reference Java H2 2.5.259 — and vice versa.
 | **Target frameworks** | `net8.0`, `net10.0` (SDK pinned in [`global.json`](global.json)) |
 | **Public API** | `H2Sharp.Data` — **`H2DataSource`** / `H2DataSourceBuilder` (entry point), `H2Connection`, `H2Command`, `H2Parameter`, `H2DataReader`, `H2ProviderFactory`, … |
 | **Storage** | in-memory **and** file-based MVStore; files round-trip with reference Java H2 2.5.259 |
+| **Latest package** | `H2Sharp` **0.1.44-alpha.2** (with the matching optional packages) |
 | **Status** | active port · ≈94.8% line coverage / 91.3% branches · CI on Windows + Ubuntu |
 | **License** | `MPL-2.0 OR EPL-1.0` (same terms as H2) |
 
