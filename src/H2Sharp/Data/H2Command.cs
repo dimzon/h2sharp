@@ -681,8 +681,17 @@ public sealed class H2Command : DbCommand
                         value = ReadArrayElement(value, elementIndex, source.ParameterName);
                     }
 
-                    parameter.SetValue(
-                        H2ValueMapper.ToValue(value, source.DbType, current, current.GetDataHandler()), false);
+                    H2Sharp.Values.Value mapped = H2ValueMapper.ToValue(
+                        value, source.DbType, current, current.GetDataHandler());
+
+                    // H2 has no typed array parameter in SQL: `?1[1]` cannot be prepared
+                    // from a value any more than the reference can, and EF's named form is
+                    // rewritten to a scalar before it gets here. Leave an array unset so
+                    // the parse still refuses it.
+                    if (mapped.GetValueType() != H2Sharp.Values.Value.Array)
+                    {
+                        parameter.SetValue(mapped, false);
+                    }
                 }
             }
 
