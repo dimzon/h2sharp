@@ -367,9 +367,10 @@ public sealed class TestPreparedStatement : TestDb
 
         using (DbCommand prep = conn.CreateCommand())
         {
+            // The reference adds no parameter here: the placeholders are unset, not NULLs.
+            // Setting DBNull.Value would make them explicit NULLs, which BITAND accepts and
+            // types as NULL — a different statement from the one the reference test checks.
             prep.CommandText = "VALUES BITAND(?, ?)";
-            prep.Parameters.Add(new H2Parameter { Value = DBNull.Value });
-            prep.Parameters.Add(new H2Parameter { Value = DBNull.Value });
             AssertThrows(ErrorCode.UnknownDataType1, () => prep.ExecuteReader());
         }
 

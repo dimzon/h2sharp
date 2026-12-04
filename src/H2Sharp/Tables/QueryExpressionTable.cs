@@ -159,13 +159,13 @@ public abstract class QueryExpressionTable : Table
             // these tables install their array here rather than through setColumns.
             if (type.GetValueType() == Value.Unknown)
             {
-                // A projected parameter has no declared type until the command binds its
-                // value (after parsing). The parameter itself resolves the type then.
                 // A LATERAL derived table may project a column of the enclosing query before
                 // that query is mapped; DerivedTable.UpdateColumnTypes fills the type in
-                // once the enclosing resolver has bound the column.
-                if (expr.GetNonAliasExpression() is not Expressions.Parameter
-                    && !(isDerivedTable && query.IsLateral))
+                // once the enclosing resolver has bound the column. Everything else — including
+                // a parameter that has no value yet — is unknown at prepare time, as it is in
+                // the reference: the ADO layer retries the parse with its bound parameters when
+                // the caller supplied values.
+                if (!(isDerivedTable && query.IsLateral))
                 {
                     throw DbException.Get(
                         H2Sharp.Api.ErrorCode.UnknownDataType1, column.GetSql(HasSql.TraceSqlFlags));

@@ -549,7 +549,21 @@ public sealed class H2Command : DbCommand
         H2Sharp.Command.CommandInterface command;
         try
         {
-            command = current.PrepareCommand(text);
+            try
+            {
+                command = current.PrepareCommand(text);
+            }
+            catch (H2SharpException e)
+                when (e.H2ErrorCode == H2Sharp.Api.ErrorCode.UnknownDataType1 && rewritePlan is not null)
+            {
+                // ADO.NET knows the parameter values before the command runs, and a derived
+                // table may project one. The reference's JDBC binds after prepare and refuses
+                // such a column as unknown; the ADO layer can do better and retry the parse
+                // with the bound values. Parameters without a value stay unset, so a command
+                // that never supplied one still fails with UnknownDataType1 as the reference.
+                command = new Command.Parser(current).PrepareCommand(
+                    text, CreateSuppliedParameters(current, rewritePlan, parameters));
+            }
         }
         catch (H2SharpException e)
         {
@@ -626,6 +640,56 @@ public sealed class H2Command : DbCommand
         }
 
         return containers;
+    }
+
+    /// <summary>
+    /// Builds the engine parameters with the values the caller supplied, for a parse that has
+    /// to know a parameter's type before the statement is prepared.
+    /// </summary>
+    /// <remarks>
+    /// The positions are the rewritten text's, not the caller's names: the plan maps each
+    /// placeholder to its source parameter, and an element of an array parameter is bound as
+    /// the element, exactly as the post-parse binding does. A placeholder with no source stays
+    /// unset on purpose.
+    /// </remarks>
+    /// <param name="current">the session</param>
+    /// <param name="plan">the rewrite plan</param>
+    /// <param name="parameters">the caller's parameters</param>
+    /// <returns>one engine parameter per placeholder</returns>
+    private static List<Expressions.Parameter> CreateSuppliedParameters(
+        SessionLocal current,
+        H2ParameterRewritePlan plan,
+        List<H2Parameter> parameters)
+    {
+        ReadOnlySpan<int> sourceIndexes = plan.SourceIndexes;
+        ReadOnlySpan<int> elementIndexes = plan.ElementIndexes;
+        List<Expressions.Parameter> supplied = new(sourceIndexes.Length);
+
+        for (int index = 0; index < sourceIndexes.Length; index++)
+        {
+            Expressions.Parameter parameter = new(index);
+            int sourceIndex = sourceIndexes[index];
+            if (sourceIndex >= 0 && sourceIndex < parameters.Count)
+            {
+                H2Parameter source = parameters[sourceIndex];
+                object? value = source.Value;
+                if (value is not null)
+                {
+                    int elementIndex = elementIndexes[index];
+                    if (elementIndex >= 0)
+                    {
+                        value = ReadArrayElement(value, elementIndex, source.ParameterName);
+                    }
+
+                    parameter.SetValue(
+                        H2ValueMapper.ToValue(value, source.DbType, current, current.GetDataHandler()), false);
+                }
+            }
+
+            supplied.Add(parameter);
+        }
+
+        return supplied;
     }
 
     private static object ReadArrayElement(object value, int index, string parameterName)
