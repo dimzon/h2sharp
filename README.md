@@ -34,10 +34,11 @@ written here open in the reference Java H2 2.5.259 — and vice versa.
 | | |
 |---|---|
 | **Reference** | H2 **2.5.x**, pinned in [`reference/H2_COMMIT.txt`](reference/H2_COMMIT.txt). Never target another version: 1.x and 2.5.x diverge. |
+| **Documentation** | [dimzon.github.io/h2sharp-site](https://dimzon.github.io/h2sharp-site/) — the SQL reference pinned to the ported version, the .NET API and the status |
 | **Target frameworks** | `net8.0`, `net10.0` (SDK pinned in [`global.json`](global.json)) |
 | **Public API** | `H2Sharp.Data` — **`H2DataSource`** / `H2DataSourceBuilder` (entry point), `H2Connection`, `H2Command`, `H2Parameter`, `H2DataReader`, `H2ProviderFactory`, … |
 | **Storage** | in-memory **and** file-based MVStore; files round-trip with reference Java H2 2.5.259 |
-| **Latest package** | `H2Sharp` **0.1.44-alpha.2** (with the matching optional packages) |
+| **Latest package** | `H2Sharp` **0.1.45-alpha.1** (with the matching optional packages) |
 | **Status** | active port · ≈94.8% line coverage / 91.3% branches · CI on Windows + Ubuntu |
 | **License** | `MPL-2.0 OR EPL-1.0` (same terms as H2) |
 
@@ -164,20 +165,27 @@ README, so they can be updated with the code:
 
 ## Related projects
 
-* `H2Sharp.EntityFrameworkCore` — an Entity Framework Core provider for this engine, in a
-  sibling checkout (`../h2sharp-efcore`, branch `h2-provider`). It is a fork of the
-  EFCore.PG provider with PostgreSQL's surface replaced by H2's: the type mappings, the
-  migrations SQL generator, the connection and the DDL are H2's, and the SQL it generates is
-  checked against the reference engine on the JVM rather than against this port. Integration
-  status and the engine features it relies on are tracked in its `docs/DIVERGENCES.md`.
+* **[H2Sharp.EntityFrameworkCore](https://github.com/dimzon/h2sharp-efcore)** — the Entity
+  Framework Core provider for this engine ([NuGet](https://www.nuget.org/packages/H2Sharp.EntityFrameworkCore)).
+  It is a fork of the EFCore.PG provider with PostgreSQL's surface replaced by H2's: the type
+  mappings, the migrations SQL generator, the connection and the DDL are H2's, and the SQL it
+  generates is checked against the reference engine on the JVM rather than against this port.
+  Integration status and the engine features it relies on are tracked in its
+  `docs/DIVERGENCES.md`.
 
-* `H2Sharp.Linq2Db` — a [linq2db](https://github.com/linq2db/linq2db) provider for this
-  engine, in a sibling checkout (`../h2sharp-linq2db`). It is written against linq2db's public
-  API and against the engine's public API, and it speaks H2: the identifiers are always quoted,
-  the types are H2's, the paging is `LIMIT`/`OFFSET`, the functions of H2 are offered as
-  `H2SharpSpecificExtensions`, and the catalogue is read from `INFORMATION_SCHEMA` the way
+* **[H2Sharp.Linq2Db](https://github.com/dimzon/h2sharp-linq2db)** — the
+  [linq2db](https://github.com/linq2db/linq2db) provider
+  ([NuGet](https://www.nuget.org/packages/H2Sharp.Linq2Db)). It is written against linq2db's
+  public API and against the engine's public API, and it speaks H2: the identifiers are always
+  quoted, the types are H2's, the paging is `LIMIT`/`OFFSET`, the functions of H2 are offered
+  as `H2SharpSpecificExtensions`, and the catalogue is read from `INFORMATION_SCHEMA` the way
   H2 2.5 keeps it. Integration status and the engine features it relies on are tracked in its
   `docs/DIVERGENCES.md`.
+
+* **[H2Sharp.EntityFrameworkCore.Extensions](https://github.com/dimzon/h2sharp-efcore-extensions)** —
+  window and binary functions for the EF Core provider, as the upstream Zomp cores with an H2
+  adapter: [`H2Sharp.EntityFrameworkCore.WindowFunctions`](https://www.nuget.org/packages/H2Sharp.EntityFrameworkCore.WindowFunctions)
+  and [`H2Sharp.EntityFrameworkCore.BinaryFunctions`](https://www.nuget.org/packages/H2Sharp.EntityFrameworkCore.BinaryFunctions).
 
 ## Building and testing
 
