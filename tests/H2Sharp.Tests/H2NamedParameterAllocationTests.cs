@@ -104,7 +104,13 @@ public sealed class H2NamedParameterAllocationTests
             }
         });
 
-        Assert.InRange(namedBytes, 0, positionalBytes + 4096);
+        // Both commands pay for running a statement (about 1.6 KB per execution here), and
+        // the measured minimum can move by more than the old fixed 4 KB between two runs on
+        // a busy runner. The rewrite, if it were paid per execution, would add far more than
+        // a tenth of that cost, so the allowance is relative to the execution itself, with a
+        // floor for the quiet case.
+        long allowed = positionalBytes + Math.Max(4096, positionalBytes / 10);
+        Assert.InRange(namedBytes, 0, allowed);
     }
 
     private static H2Command Command(string text, params (string Name, int Value)[] parameters)
