@@ -32,7 +32,6 @@ using System;
 using System.Buffers.Binary;
 using System.Collections.Generic;
 using System.Numerics;
-using System.Text;
 using H2Sharp.Engine;
 using H2Sharp.MvStore;
 using H2Sharp.MvStore.Type;
@@ -1092,13 +1091,11 @@ public sealed class ValueDataType : BasicDataType<Value>
 
     private static string ReadStringData(Span<byte> buff, ref int position, int len)
     {
-        // The payload is one byte per character, written by PutStringData: a character that does
-        // not fit was replaced on the way in, so the bytes read back are exactly what was
-        // stored and nothing is re-encoded here. One widening pass instead of a concatenation
-        // per character, which spent O(n²) copies on every string in a page leaf.
-        string result = Encoding.Latin1.GetString(buff.Slice(position, len));
-        position += len;
-        return result;
+        // The length is a character count and the payload is modified UTF-8, one to
+        // three bytes per character — the same rule DataUtils.ReadString decodes.
+        // Reading one byte per character here consumed only the first byte of every
+        // multi-byte character and desynchronised the rest of the row.
+        return DataUtils.ReadString(buff, ref position, len);
     }
 
     /// <summary>

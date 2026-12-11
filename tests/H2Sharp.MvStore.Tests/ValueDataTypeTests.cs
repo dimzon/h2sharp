@@ -69,6 +69,24 @@ public sealed class ValueDataTypeTests : StoreTestBase
     }
 
     [Fact]
+    public void NonAsciiStringsRoundTrip()
+    {
+        // The length is a character count and the payload is the reference's modified
+        // UTF-8: one to three bytes per character. A one-byte-per-character read
+        // desynchronises everything after the string — the first lead byte of a
+        // multi-byte character lands where the next column's type tag belongs.
+        AssertRoundTrip(ValueVarchar.Get("привет"), r => Assert.Equal("привет", r.GetString()));
+        AssertRoundTrip(
+            ValueVarchar.Get(new string('п', 40)),
+            r => Assert.Equal(new string('п', 40), r.GetString()));
+        AssertRoundTrip(
+            ValueVarcharIgnoreCase.Get("Привет, мир! Это проверка."),
+            r => Assert.Equal("Привет, мир! Это проверка.", r.GetString()));
+        AssertRoundTrip(ValueChar.Get("ж"), r => Assert.Equal("ж", r.GetString()));
+        AssertRoundTrip(ValueVarchar.Get("限界"), r => Assert.Equal("限界", r.GetString()));
+    }
+
+    [Fact]
     public void TemporalValuesRoundTripWithTimeZones()
     {
         AssertRoundTrip(ValueDate.Parse("2024-05-06"), r => Assert.Equal("2024-05-06", r.GetString()));
