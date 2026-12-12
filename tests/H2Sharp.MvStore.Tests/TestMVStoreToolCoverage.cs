@@ -65,7 +65,7 @@ public sealed class TestMVStoreToolCoverage : StoreTestBase
     }
 
     [Fact]
-    public void InfoListsEveryChunkButTheLast()
+    public void InfoListsAllChunks()
     {
         string fileName = TempFile("tool-info-chunks.h3");
         DeleteFile(fileName);
@@ -91,9 +91,11 @@ public sealed class TestMVStoreToolCoverage : StoreTestBase
         }
 
         Assert.Null(error);
-        // Eight commits wrote eight chunks; the newest one is live, not listed.
-        Assert.Contains("Chunk count: 7", info.ToString());
-        Assert.Contains("Chunk 7:", info.ToString());
+        // Eight commits wrote eight chunks. Since upstream b9eebed9 the newest
+        // chunk's metadata is retained in the layout map from creation on, so
+        // Info lists it too instead of stopping before the last chunk.
+        Assert.Contains("Chunk count: 8", info.ToString());
+        Assert.Contains("Chunk 8:", info.ToString());
     }
 
     [Fact]

@@ -88,10 +88,8 @@ public sealed class MvStoreP0FileRegressionTests : StoreTestBase
         Assert.True(reopened.OpenMap<int, sbyte[]>("data").ContainsKey(999));
     }
 
-    // Upstream b9eebed9 changes MVStoreTool.Info's chunk count by retaining incomplete
-    // metadata. The protected InfoListsEveryChunkButTheLast expectation needs a separate
-    // approved update before this port can land.
-    [Trait("Category", "BlockedByPort")]
+    // Ported from upstream b9eebed9 (fix #4518): incomplete chunk metadata is
+    // recorded in the layout map before the chunk write starts.
     [Fact]
     public void SerializationRecordsIncompleteChunkMetadataBeforeChunkWrite()
     {

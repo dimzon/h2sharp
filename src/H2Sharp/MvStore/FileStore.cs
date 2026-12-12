@@ -1385,11 +1385,17 @@ public abstract class FileStore<C> : FileStore, IFileStore, FileStore.ISerializa
 
         AcceptChunkOccupancyChanges(c.Time, version);
 
-        // metadata of some recent chunks has not been saved in the layout map yet,
-        // just was embedded into the chunk itself, and this need to be done now
-        // (it's better not to update right after storing,
-        // because that would modify the layout map again)
+        // Complete metadata of some recent chunks has not been saved in the layout map yet,
+        // but was just embedded into the chunk itself.
+        // This need to be done now, while the serialization lock is held.
         SaveRecentChunksInLayout(version);
+
+        // even though we do not have a complete set of metadata for this chunk yet,
+        // we save it in the layout map, just to signify this chunk existence
+        // for the recovery procedure, in case of a failure soon after this point
+        SaveChunkMetadataChanges(c);
+        // missing metadata pieces will be populated in layout map after the chunk is fully written to the store
+        // and then persisted later, within the next written chunk
 
         RootReference<string, string>? layoutRootReference = layout!.SetWriteVersion(version);
         Debug.Assert(layoutRootReference != null);
@@ -2213,14 +2219,9 @@ public abstract class FileStore<C> : FileStore, IFileStore, FileStore.ISerializa
     protected void SaveChunkMetadataChanges(C chunk)
     {
         Debug.Assert(serializationLock.IsHeldByCurrentThread());
-
-        // chunk's location need to be determined before it's metadata can be is serialized
-        if (chunk.IsAllocated())
-        {
-            int chunkId = chunk.Id;
-            _ = layout!.Operate(Chunk.GetMetaKey(chunkId), chunk.AsString(),
-                new LayoutDecisionMaker(chunks, chunkId));
-        }
+        int chunkId = chunk.Id;
+        _ = layout!.Operate(Chunk.GetMetaKey(chunkId), chunk.AsString(),
+            new LayoutDecisionMaker(chunks, chunkId));
     }
 
     /// <summary>
@@ -2400,6 +2401,12 @@ public abstract class FileStore<C> : FileStore, IFileStore, FileStore.ISerializa
                             // used here as is, re-point our chunk to original
                             // location instead.
                             c.SetBlock(test.Block);
+                            // another case might be that chunk metadata saved in the layout map is incomplete,
+                            // if it was saved before the chunk space was allocated and chunk was fully written,
+                            // so we need to copy missing static metadata from the original chunk header
+                            c.Len = test.Len;
+                            c.MapId = test.MapId;
+                            c.LayoutRootPos = test.LayoutRootPos;
                         }
                         else if (c.IsLive() && (afterFullScan || ReadChunkHeaderAndFooter(c.Block, c.Id) == null))
                         {
