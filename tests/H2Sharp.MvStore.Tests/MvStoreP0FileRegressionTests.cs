@@ -5,11 +5,13 @@
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.Data.Common;
 using System.Globalization;
 using System.IO;
 using System.Reflection;
 using System.Threading;
 using System.Threading.Tasks;
+using H2Sharp.Data;
 using H2Sharp.MvStore;
 using H2Sharp.Store.FileSystem;
 using Xunit;
@@ -142,6 +144,179 @@ public sealed class MvStoreP0FileRegressionTests : StoreTestBase
             fileSystem.Observer.Release.Set();
             FilePath.Unregister(fileSystem);
         }
+    }
+
+    [Fact]
+    public void CopyTakenDuringCompactionChunkWriteStillOpens()
+    {
+        // A snapshot taken while a compaction chunk write is in flight (the file
+        // still byte-locked by the writing store, so it is read back through the
+        // store's own channel) must reopen cleanly at every write boundary.
+        for (int blockAt = 1; blockAt <= 6; blockAt++)
+        {
+            ObserveFileSystem fileSystem = new();
+            FilePath.Register(fileSystem);
+            try
+            {
+                string fileName = TempFile("mid-compaction-copy-" + blockAt + ".mv");
+                DeleteFile(fileName);
+                using MVStore store = new MVStore.Builder()
+                    .FileName(fileSystem.GetScheme() + ":" + fileName)
+                    .AutoCommitDisabled()
+                    .Open();
+                MVMap<int, string> map = store.OpenMap<int, string>("data");
+                // Churn the same keys across many commits so most chunks become
+                // largely dead and compaction has chunks to evacuate.
+                for (int round = 0; round < 30; round++)
+                {
+                    for (int i = 0; i < 100; i++)
+                    {
+                        map.Put(i, new string('x', 200) + round);
+                    }
+
+                    _ = store.Commit();
+                }
+
+                WriteObserver observer = fileSystem.Observer;
+                observer.BlockAtWrite = blockAt;
+                observer.Arm();
+                Task compact = Task.Run(() => store.CompactFile(60_000));
+                if (!observer.Entered.Wait(TimeSpan.FromSeconds(10)))
+                {
+                    // No compaction write reached this boundary; nothing to snapshot.
+                    observer.Release.Set();
+                    Assert.True(compact.Wait(TimeSpan.FromSeconds(30)));
+                    continue;
+                }
+
+                string copy = fileName + ".mid-compaction";
+                try
+                {
+                    File.WriteAllBytes(copy, SnapshotThroughChannel(observer));
+                }
+                finally
+                {
+                    observer.Release.Set();
+                }
+
+                Assert.True(compact.Wait(TimeSpan.FromSeconds(30)));
+                Assert.False(store.IsClosed(), "original store must still be open after CompactFile");
+
+                using MVStore reopened = new MVStore.Builder().FileName(copy).AutoCommitDisabled().Open();
+                Assert.False(reopened.IsClosed(), "recovered store must be open");
+                MVMap<int, string> recovered = reopened.OpenMap<int, string>("data");
+                Assert.Equal(100, recovered.SizeAsLong());
+                Assert.Equal(new string('x', 200) + "29", recovered.Get(0));
+            }
+            finally
+            {
+                fileSystem.Observer.Release.Set();
+                FilePath.Unregister(fileSystem);
+            }
+        }
+    }
+
+    [Fact]
+    public void SqlCopyTakenDuringCompactionChunkWriteStillOpens()
+    {
+        // Same boundary sweep as the MVStore-level test, but over a database with
+        // a secondary index, reopened through the SQL layer: torn compaction must
+        // not leave index metadata that the Db layer cannot reopen.
+        var snapshots = 0;
+        for (int blockAt = 1; blockAt <= 8; blockAt++)
+        {
+            string fileName = TempFile("mid-compaction-sql-" + blockAt + ".mv.db");
+            DeleteFile(fileName);
+            using (var source = new H2DataSourceBuilder($"Data Source={fileName[..^6]};Storage=File").Build())
+            using (var conn = source.CreateConnection())
+            {
+                conn.Open();
+                Execute(conn, "CREATE TABLE t(id INT PRIMARY KEY, v VARCHAR(500))");
+                Execute(conn, "CREATE INDEX idx_t_v ON t(v)");
+                for (int round = 0; round < 30; round++)
+                {
+                    Execute(conn, "BEGIN");
+                    for (int i = 0; i < 100; i++)
+                    {
+                        Execute(conn, $"MERGE INTO t KEY(id) VALUES ({i}, '{new string('x', 200)}{round}')");
+                    }
+
+                    Execute(conn, "COMMIT");
+                }
+            }
+
+            ObserveFileSystem fileSystem = new();
+            FilePath.Register(fileSystem);
+            try
+            {
+                using MVStore store = new MVStore.Builder()
+                    .FileName(fileSystem.GetScheme() + ":" + fileName)
+                    .AutoCommitDisabled()
+                    .Open();
+                WriteObserver observer = fileSystem.Observer;
+                observer.BlockAtWrite = blockAt;
+                observer.Arm();
+                Task compact = Task.Run(() => store.CompactFile(60_000));
+                if (!observer.Entered.Wait(TimeSpan.FromSeconds(10)))
+                {
+                    observer.Release.Set();
+                    Assert.True(compact.Wait(TimeSpan.FromSeconds(30)));
+                    continue;
+                }
+
+                string copy = fileName[..^6] + ".mid-compaction.mv.db";
+                snapshots++;
+                try
+                {
+                    File.WriteAllBytes(copy, SnapshotThroughChannel(observer));
+                }
+                finally
+                {
+                    observer.Release.Set();
+                }
+
+                Assert.True(compact.Wait(TimeSpan.FromSeconds(30)));
+
+                using (var source = new H2DataSourceBuilder($"Data Source={copy[..^6]};Storage=File").Build())
+                using (var conn = source.CreateConnection())
+                {
+                    conn.Open();
+                    using var cmd = conn.CreateCommand();
+                    cmd.CommandText = "SELECT COUNT(*) FROM t WHERE v LIKE '%29'";
+                    Assert.Equal(100L, Convert.ToInt64(cmd.ExecuteScalar(), CultureInfo.InvariantCulture));
+                }
+            }
+            finally
+            {
+                fileSystem.Observer.Release.Set();
+                FilePath.Unregister(fileSystem);
+            }
+        }
+
+        Assert.True(snapshots > 0, "expected at least one mid-compaction snapshot to be taken");
+    }
+
+    private static void Execute(System.Data.Common.DbConnection conn, string sql)
+    {
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText = sql;
+        cmd.ExecuteNonQuery();
+    }
+
+    private static byte[] SnapshotThroughChannel(WriteObserver observer)
+    {
+        ObservedChannel channel = observer.ActiveChannel
+            ?? throw new InvalidOperationException("no active channel to snapshot through");
+        var bytes = new byte[channel.Length];
+        var offset = 0;
+        while (offset < bytes.Length)
+        {
+            int read = channel.ReadAt(offset, bytes.AsSpan(offset));
+            if (read <= 0) break;
+            offset += read;
+        }
+
+        return bytes;
     }
 
     [Fact]
@@ -349,7 +524,12 @@ public sealed class MvStoreP0FileRegressionTests : StoreTestBase
 
         public override bool SetReadOnly() => GetBase()!.SetReadOnly();
 
-        public override FileChannel Open(string mode) => new ObservedChannel(GetBase()!.Open(mode), observer);
+        public override FileChannel Open(string mode)
+        {
+            var channel = new ObservedChannel(GetBase()!.Open(mode), observer);
+            observer.ActiveChannel = channel;
+            return channel;
+        }
 
         protected override FilePathWrapper Create(string path, FilePath? basePath)
             => new ObservedFilePath(path, basePath, observer);
@@ -359,15 +539,22 @@ public sealed class MvStoreP0FileRegressionTests : StoreTestBase
     {
         private readonly object sync = new();
         private int armed;
+        private int qualifyingWrites;
 
         internal ManualResetEventSlim Entered { get; } = new(false);
         internal ManualResetEventSlim Release { get; } = new(false);
         internal List<(long Position, long Length)> Writes { get; } = [];
 
+        /// <summary>1-based number of the qualifying write to pause at (default: the first).</summary>
+        internal int BlockAtWrite { get; set; } = 1;
+
+        internal ObservedChannel? ActiveChannel { get; set; }
+
         internal void Arm()
         {
             Entered.Reset();
             Release.Reset();
+            qualifyingWrites = 0;
             Volatile.Write(ref armed, 1);
         }
 
@@ -391,13 +578,17 @@ public sealed class MvStoreP0FileRegressionTests : StoreTestBase
         {
             Record(position, length);
 
-            if (position > 0 && length >= 4096 && Interlocked.Exchange(ref armed, 0) == 1)
+            if (position <= 0 || length < 4096)
+                return;
+            if (Interlocked.Increment(ref qualifyingWrites) != BlockAtWrite)
+                return;
+            if (Interlocked.Exchange(ref armed, 0) != 1)
+                return;
+
+            Entered.Set();
+            if (!Release.Wait(TimeSpan.FromSeconds(10)))
             {
-                Entered.Set();
-                if (!Release.Wait(TimeSpan.FromSeconds(10)))
-                {
-                    throw new TimeoutException("blocked chunk write was not released");
-                }
+                throw new TimeoutException("blocked chunk write was not released");
             }
         }
     }
